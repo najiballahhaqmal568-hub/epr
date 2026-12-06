@@ -7,8 +7,8 @@ import type { ExpenseAlert } from '../../lib/profit'
 /**
  * بالای صفحهٔ خانه دو چیز می‌آید:
  *  • TimePrompt — یک کارت روشن که فقط صبح (صندوق را بشمارید) و شام (روز را ببندید) می‌آید.
- *  • HomeHero — کارت تیره که همیشه سر جایش است: اول مفاد یا زیان «امسال» (از ۱ حمل تا امروز) — یک ماه
- *    با مصرف‌های سنگین ممکن است زیان نشان دهد در حالی که سال در مفاد است؛ مالک اول سال را می‌بیند —
+ *  • HomeHero — کارت تیره با خلاصهٔ شرکا (اگر شریک ثبت شده باشد)، سپس مفاد یا زیان «امسال» (از ۱ حمل تا امروز).
+ *    یک ماه با مصرف‌های سنگین ممکن است زیان نشان دهد در حالی که سال در مفاد است.
  *    بعد «این ماه» با مقایسه، هشدار و هدف ماه.
  * کارگر مفاد نمی‌بیند؛ برایش فقط فروش امروز می‌آید.
  * هر عددی که اینجا دیده می‌شود از همان حساب‌های صفحه می‌آید؛ هیچ جمله‌ای حدس نیست.
@@ -69,11 +69,12 @@ function Girih() {
   )
 }
 
-function Shell({ tag, children }: { tag: string; children: ReactNode }) {
+function Shell({ tag, partnerDetails, children }: { tag: string; partnerDetails?: ReactNode; children: ReactNode }) {
   return (
     <section aria-label="سرخط امروز" className="relative mb-4 overflow-hidden rounded-[26px] bg-[#10214D] p-[18px] text-white">
       <Girih />
       <div className="relative flex flex-col gap-3.5">
+        {partnerDetails}
         <span className="self-start rounded-full bg-[#E0A43A]/20 px-3 py-1 text-[0.8125rem] font-extrabold text-[#F3C46B]">{tag}</span>
         {children}
       </div>
@@ -113,7 +114,7 @@ export default function HomeHero(p: HeroProps) {
   // فقط یک قاعدهٔ اپ را می‌گوید، نه حدس دربارهٔ دلیل عدد این ماه
   if (p.topCategory?.name === 'کسر صندوق' && p.pendingExpenses > 0) facts.push('مصرفی که ثبت نشود، هنگام شمارش نقد «کسر صندوق» دیده می‌شود.')
   return (
-    <Shell tag="امسال تا امروز · از ۱ حمل">
+    <Shell tag="امسال تا امروز · از ۱ حمل" partnerDetails={p.partnerDetails}>
       <button
         type="button"
         aria-label={`مفاد خالص امسال ${fmtMoney(p.yearNet)} — از کجا آمد`}
@@ -134,7 +135,6 @@ export default function HomeHero(p: HeroProps) {
           </span>
         </span>
       </button>
-      {p.partnerDetails}
       <button
         type="button"
         ref={p.monthRef}

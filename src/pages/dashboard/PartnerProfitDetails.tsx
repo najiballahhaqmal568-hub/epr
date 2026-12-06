@@ -7,12 +7,12 @@ import { partnerTradingSummaries } from '../../lib/partnershipProfit'
 const percentFormat = new Intl.NumberFormat('fa-AF', { style: 'percent', maximumFractionDigits: 2 })
 
 export default function PartnerProfitDetails({ partners }: { partners: Supplier[] }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const rows = useLiveQuery(() => open ? partnerTradingSummaries(partners) : undefined, [open, partners])
 
   return (
-    <details className="border-t border-white/15" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer py-3 text-[0.9375rem] font-bold text-[#F3C46B]">سهم شرکا تا امروز</summary>
+    <details open={open} className="border-b border-white/15 pb-3.5" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary className="min-h-11 cursor-pointer pb-2 pt-1 text-[0.9375rem] font-bold text-[#F3C46B]">سهم شرکا تا امروز</summary>
       {open && (
         <div className="space-y-2 pb-1">
           {!rows && <p role="status" className="text-sm text-[#DCE3F3]">در حال خواندن حساب شرکا…</p>}

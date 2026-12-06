@@ -1,6 +1,6 @@
-// The owner's case: a heavy-expense month shows a loss, but the year is in profit. The home headline is the
-// year (1 Hamal → today), this month sits below it, and tapping the year opens «امسال» in the report with the
-// same number. Synthetic data only; external requests blocked by localApp.
+// Home shows partner summaries first, then shop totals for the year and month. A heavy-expense
+// month can show a loss while the year is in profit. The year opens «امسال» with the same figures.
+// Synthetic data only; external requests blocked by localApp.
 // Numbers are worked out by hand in the comments so a wrong screen cannot pass by accident.
 import assert from 'node:assert/strict'
 import { localApp } from './local-app.mjs'
@@ -66,17 +66,16 @@ try {
   const monthText = await text(month)
   assert.match(monthText, /این ماه تا امروز ▼ ۵٬۰۰۰ ؋ زیان/)
   assert.match(monthText, /مفاد فروش ۴٬۰۰۰ ؋ · مصرف ۹٬۰۰۰ ؋/)
-  const [yBox, mBox] = [await year.boundingBox(), await month.boundingBox()]
-  assert.ok(yBox.y < mBox.y, 'the year comes first')
 
   // Partners see trading totals from their own start day, including that day's sale.
   // A's share: 17% × 12,000 = 2,040. B's share: 25% × −5,000 = −1,250.
   const details = hero.locator('summary', { hasText: 'سهم شرکا تا امروز' })
-  assert.equal(await hero.getByRole('article').count(), 0)
-  await details.click()
   const partnerA = hero.getByRole('article', { name: 'شریک الف' })
   const partnerB = hero.getByRole('article', { name: 'شریک ب' })
   await partnerA.waitFor()
+  const [partnerBox, yBox, mBox] = await Promise.all([partnerA.boundingBox(), year.boundingBox(), month.boundingBox()])
+  assert.ok(partnerBox.y < yBox.y, 'partner results are open by default, above shop totals')
+  assert.ok(yBox.y < mBox.y, 'year totals precede month totals')
   assert.match(await text(partnerA), /از ۱۹ اسد ۱۴۰۵ تا امروز/)
   assert.match(await text(partnerA), /مفاد فروش پس از برگشتی‌ها ۲۴٬۰۰۰ ؋ مصارف تجارت ۱۲٬۰۰۰ ؋ مفاد خالص دوره ۱۲٬۰۰۰ ؋ سهم شریک از مفاد ۲٬۰۴۰ ؋/)
   assert.match(await text(partnerB), /از ۳ میزان ۱۴۰۵ تا امروز/)
@@ -91,6 +90,8 @@ try {
   await page.evaluate(async () => (await import('/src/lib/displayMode.ts')).setDisplayMode('light'))
   await details.click()
   await partnerA.waitFor({ state: 'hidden' })
+  await details.click()
+  await partnerA.waitFor()
 
   // tap the year → the report opens on «امسال» with the same net; back returns home
   await year.click()
@@ -112,7 +113,7 @@ try {
   assert.equal(await page.getByRole('button', { name: 'این ماه', exact: true }).getAttribute('aria-pressed'), 'true')
 
   assert.deepEqual(errors, [])
-  console.log('PASS home year: year and month reports agree; partner-specific periods, profit and loss shares, and all display modes verified')
+  console.log('PASS home year: partner summaries open above shop totals; year and month reports agree, all display modes readable')
 } finally {
   await app.close()
 }
