@@ -27,6 +27,7 @@ export interface HeroProps {
   yearProfit: number
   yearExpenses: number
   onOpenYear: () => void
+  partnerDetails?: ReactNode
   monthNet: number
   monthProfit: number
   monthExpenses: number
@@ -133,6 +134,7 @@ export default function HomeHero(p: HeroProps) {
           </span>
         </span>
       </button>
+      {p.partnerDetails}
       <button
         type="button"
         ref={p.monthRef}

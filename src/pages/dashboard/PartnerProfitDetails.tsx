@@ -1,0 +1,56 @@
+import { useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import type { Supplier } from '../../db'
+import { fmtDateShort, fmtMoney } from '../../lib/format'
+import { partnerTradingSummaries } from '../../lib/partnershipProfit'
+
+const percentFormat = new Intl.NumberFormat('fa-AF', { style: 'percent', maximumFractionDigits: 2 })
+
+export default function PartnerProfitDetails({ partners }: { partners: Supplier[] }) {
+  const [open, setOpen] = useState(false)
+  const rows = useLiveQuery(() => open ? partnerTradingSummaries(partners) : undefined, [open, partners])
+
+  return (
+    <details className="border-t border-white/15" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer py-3 text-[0.9375rem] font-bold text-[#F3C46B]">سهم شرکا تا امروز</summary>
+      {open && (
+        <div className="space-y-2 pb-1">
+          {!rows && <p role="status" className="text-sm text-[#DCE3F3]">در حال خواندن حساب شرکا…</p>}
+          {rows?.map(({ partner, start, summary, share }) => (
+            <article key={partner.id} aria-label={partner.name} className="rounded-2xl bg-white/10 px-3.5 py-3">
+              <h2 className="break-words text-sm font-bold text-white">
+                {partner.name} <span className="text-[#F3C46B]">· {percentFormat.format((partner.share ?? 0) / 100)}</span>
+              </h2>
+              {summary && start !== undefined && share !== undefined ? (
+                <>
+                  <p className="mt-1 text-xs text-[#DCE3F3]">
+                    {partner.profitShareStart === undefined ? 'از آغاز سال شراکت، ' : 'از '}
+                    {fmtDateShort(start)} تا امروز
+                  </p>
+                  <dl className="mt-2 space-y-1.5 text-sm text-[#DCE3F3]">
+                    <ProfitRow label="مفاد فروش پس از برگشتی‌ها" value={summary.grossProfit} />
+                    <ProfitRow label="مصارف تجارت" value={summary.businessExpenses} />
+                    <ProfitRow label={summary.netProfit < 0 ? 'زیان خالص دوره' : 'مفاد خالص دوره'} value={Math.abs(summary.netProfit)} />
+                    <ProfitRow label={share < 0 ? 'سهم شریک از زیان' : 'سهم شریک از مفاد'} value={Math.abs(share)}
+                      className={`border-t border-white/15 pt-2 font-bold ${share < 0 ? 'text-[#FFB0A3]' : 'text-[#7FD8B0]'}`} />
+                  </dl>
+                </>
+              ) : (
+                <p className="mt-1 text-sm text-[#DCE3F3]">تاریخ شروع سهم ثبت نشده است.</p>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </details>
+  )
+}
+
+function ProfitRow({ label, value, className = '' }: { label: string; value: number; className?: string }) {
+  return (
+    <div className={`flex justify-between gap-2 ${className}`}>
+      <dt>{label}</dt>
+      <dd className="shrink-0">{fmtMoney(value)}</dd>
+    </div>
+  )
+}

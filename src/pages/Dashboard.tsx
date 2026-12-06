@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, type Customer, type Sale, type Variant } from '../db'
 import { netWorth } from '../lib/networth'
@@ -21,6 +21,7 @@ import ExplainModal, { type ExplainKind } from './dashboard/ExplainModal'
 import TodaySalesModal from './dashboard/TodaySalesModal'
 import FirstDayGuide from './dashboard/FirstDayGuide'
 import HomeHero, { TimePrompt, type HeroState } from './dashboard/HomeHero'
+import PartnerProfitDetails from './dashboard/PartnerProfitDetails'
 import MoneyMap from './dashboard/MoneyMap'
 import RecentSales from './dashboard/RecentSales'
 import ReceivePicker from './dashboard/ReceivePicker'
@@ -177,6 +178,7 @@ export default function Dashboard({
   const debtors = (customers ?? []).filter((c) => c.balance > 0).length
   const owedSuppliers = (suppliers ?? []).filter((x) => x.kind !== 'partner' && x.kind !== 'lender' && x.balance > 0).length
   const owedLenders = (suppliers ?? []).filter((x) => x.kind === 'lender' && x.balance > 0).length
+  const partners = useMemo(() => (suppliers ?? []).filter(x => x.kind === 'partner'), [suppliers])
   const actionFor = (key: string) => () => {
     if (key === 'receive') setPicking(true)
     else if (key === 'expense') goTo('expenses-new')
@@ -219,6 +221,7 @@ export default function Dashboard({
         yearProfit={thisYear.grossProfit}
         yearExpenses={thisYear.businessExpenses}
         onOpenYear={() => goTo('reports-year')}
+        partnerDetails={partners.length > 0 ? <PartnerProfitDetails partners={partners} /> : undefined}
         monthNet={thisMonth.netProfit}
         monthProfit={thisMonth.grossProfit}
         monthExpenses={thisMonth.businessExpenses}

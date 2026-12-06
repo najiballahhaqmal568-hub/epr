@@ -40,6 +40,13 @@ try {
     // this month (25 Sep 2026 = 3 Mizan): 2 pairs × 2,000 = 4,000 profit, rent 9,000 → month −5,000
     await ops.addSale({ date: day(2026, 8, 25), saleType: 'retail', lines: line(2), total: 6000, paid: 6000 })
     await expense(day(2026, 8, 26), 9000)
+    await db.settings.put({ key: 'partnershipStart', value: day(2026, 2, 21) })
+    await db.suppliers.bulkAdd([
+      { name: 'شریک الف', kind: 'partner', balance: 0, share: 17, profitShareStart: new Date(2026, 7, 10).getTime() },
+      { name: 'شریک ب', kind: 'partner', balance: 0, share: 25, profitShareStart: new Date(2026, 8, 25).getTime() },
+      { name: 'مالک آزمایشی', kind: 'partner', balance: 0, share: 100 }
+    ])
+    await ops.addExpense({ date: day(2026, 8, 27), categoryName: 'خانه', amount: 800, type: 'home' }, 'مالک آزمایشی')
   })
   await page.goto(origin, { waitUntil: 'domcontentloaded' })
   await page.getByRole('heading', { name: 'خانه', exact: true }).waitFor()
@@ -62,12 +69,28 @@ try {
   const [yBox, mBox] = [await year.boundingBox(), await month.boundingBox()]
   assert.ok(yBox.y < mBox.y, 'the year comes first')
 
+  // Partners see trading totals from their own start day, including that day's sale.
+  // A's share: 17% × 12,000 = 2,040. B's share: 25% × −5,000 = −1,250.
+  const details = hero.locator('summary', { hasText: 'سهم شرکا تا امروز' })
+  assert.equal(await hero.getByRole('article').count(), 0)
+  await details.click()
+  const partnerA = hero.getByRole('article', { name: 'شریک الف' })
+  const partnerB = hero.getByRole('article', { name: 'شریک ب' })
+  await partnerA.waitFor()
+  assert.match(await text(partnerA), /از ۱۹ اسد ۱۴۰۵ تا امروز/)
+  assert.match(await text(partnerA), /مفاد فروش پس از برگشتی‌ها ۲۴٬۰۰۰ ؋ مصارف تجارت ۱۲٬۰۰۰ ؋ مفاد خالص دوره ۱۲٬۰۰۰ ؋ سهم شریک از مفاد ۲٬۰۴۰ ؋/)
+  assert.match(await text(partnerB), /از ۳ میزان ۱۴۰۵ تا امروز/)
+  assert.match(await text(partnerB), /مفاد فروش پس از برگشتی‌ها ۴٬۰۰۰ ؋ مصارف تجارت ۹٬۰۰۰ ؋ زیان خالص دوره ۵٬۰۰۰ ؋ سهم شریک از زیان ۱٬۲۵۰ ؋/)
+  assert.match(await text(hero.getByRole('article', { name: 'مالک آزمایشی' })), /از آغاز سال شراکت، ۱ حمل ۱۴۰۵ تا امروز.*سهم شریک از مفاد ۱۱٬۲۱۰ ؋/)
+
   for (const mode of ['light', 'sun', 'dark']) {
     await page.evaluate(async (m) => (await import('/src/lib/displayMode.ts')).setDisplayMode(m), mode)
     await page.waitForTimeout(450)
     assert.deepEqual(await contrastFailures(page, 'main'), [], `year card contrast in ${mode} mode`)
   }
   await page.evaluate(async () => (await import('/src/lib/displayMode.ts')).setDisplayMode('light'))
+  await details.click()
+  await partnerA.waitFor({ state: 'hidden' })
 
   // tap the year → the report opens on «امسال» with the same net; back returns home
   await year.click()
@@ -89,7 +112,7 @@ try {
   assert.equal(await page.getByRole('button', { name: 'این ماه', exact: true }).getAttribute('aria-pressed'), 'true')
 
   assert.deepEqual(errors, [])
-  console.log('PASS home year: year (1 Hamal → today) is the headline and in profit while the month is a loss, last year excluded, report «امسال» agrees, month still explains, all modes readable')
+  console.log('PASS home year: year and month reports agree; partner-specific periods, profit and loss shares, and all display modes verified')
 } finally {
   await app.close()
 }
