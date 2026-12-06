@@ -221,7 +221,7 @@ export default function Dashboard({
         yearProfit={thisYear.grossProfit}
         yearExpenses={thisYear.businessExpenses}
         onOpenYear={() => goTo('reports-year')}
-        partnerDetails={partners.length > 0 ? <PartnerProfitDetails partners={partners} /> : undefined}
+        partnerDetails={partners.length > 0 ? <PartnerProfitDetails partners={partners} canAct={canAct} /> : undefined}
         monthNet={thisMonth.netProfit}
         monthProfit={thisMonth.grossProfit}
         monthExpenses={thisMonth.businessExpenses}

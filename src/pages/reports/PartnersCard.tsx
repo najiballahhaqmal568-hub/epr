@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from '../../db'
+import { accessFlags, db } from '../../db'
 import { fmtNum, fmtMoney, fmtDate, fmtDateShort, toDateInput, fromDateInput } from '../../lib/format'
 import { Modal, Field, inputCls, PrimaryBtn, Card } from '../../components/ui'
-import { addCapital, addPartnerWithdrawal, afn } from '../../lib/ops'
+import { addPartnerWithdrawal, afn } from '../../lib/ops'
+import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import { netWorth } from '../../lib/networth'
 import { addPartner, setPartnerCapital, setPartnerShare, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
 import { parseNum } from '../../lib/format'
@@ -130,15 +131,12 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
           )}
           <p className="mt-1 text-xs text-slate-500">برداشت/مصرف امسال: {fmtMoney(wSince(p.name))}</p>
           <div className="mt-2 flex gap-4">
-            <button
-              className="text-xs font-bold text-teal-700"
-              onClick={() => {
-                setAction({ kind: 'capital', id: p.id!, name: p.name })
-                setAmount(''); setNote(''); setError('')
-              }}
-            >
-              ＋ سرمایه‌گذاری
-            </button>
+            {!accessFlags.readOnly && (
+              <button className="text-xs font-bold text-teal-700"
+                onClick={() => setAction({ kind: 'capital', id: p.id!, name: p.name })}>
+                ＋ سرمایه‌گذاری
+              </button>
+            )}
             <button
               className="text-xs font-bold text-amber-700"
               onClick={() => {
@@ -313,24 +311,25 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
         </Modal>
       )}
 
-      {action && action.kind !== 'share' && (
-        <Modal title={action.kind === 'capital' ? `سرمایه‌گذاری — ${action.name}` : `برداشت/مصرف — ${action.name}`} onClose={() => setAction(null)}>
+      {action?.kind === 'capital' && !accessFlags.readOnly && (
+        <PartnerCapitalModal partnerId={action.id} partnerName={action.name} onClose={() => setAction(null)} />
+      )}
+
+      {action?.kind === 'withdraw' && (
+        <Modal title={`برداشت/مصرف — ${action.name}`} onClose={() => setAction(null)}>
           <Field label="مبلغ *">
             <input className={inputCls} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
-          <Field label={action.kind === 'capital' ? 'یادداشت (اختیاری)' : 'بابت چه؟ (جزئیات)'}>
-            <input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder={action.kind === 'withdraw' ? 'مثلاً مصرف خانه، دوا...' : ''} />
+          <Field label="بابت چه؟ (جزئیات)">
+            <input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثلاً مصرف خانه، دوا..." />
           </Field>
-          {action.kind === 'withdraw' && (
-            <p className="mb-2 text-xs text-slate-400">از صندوق کم می‌شود، در مصارف تجارت نمی‌آید و آخر سال از سهم خودش منفی می‌شود.</p>
-          )}
+          <p className="mb-2 text-xs text-slate-400">از صندوق کم می‌شود، در مصارف تجارت نمی‌آید و آخر سال از سهم خودش منفی می‌شود.</p>
           {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
           <PrimaryBtn
             disabled={parseNum(amount) <= 0}
             onClick={async () => {
               try {
-                if (action.kind === 'capital') await addCapital(action.id, action.name, parseNum(amount), note)
-                else await addPartnerWithdrawal(action.name, parseNum(amount), note)
+                await addPartnerWithdrawal(action.name, parseNum(amount), note)
                 setAction(null)
               } catch (e) {
                 setError(e instanceof Error ? e.message : String(e))

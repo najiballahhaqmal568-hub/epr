@@ -1700,9 +1700,13 @@ export async function addOpeningDebt(
 export async function addCapital(partnerId: number, partnerName: string, amount: number, note?: string): Promise<void> {
   amount = afn(amount)
   if (amount <= 0) return
+  if (!Number.isSafeInteger(amount)) throw new Error('مبلغ سرمایه درست نیست')
   return db.transaction('rw', db.suppliers, db.cashMovements, async () => {
     const p = await db.suppliers.get(partnerId)
-    if (p) await db.suppliers.update(partnerId, { capital: (p.capital ?? 0) + amount })
+    if (!p || p.deleted || p.kind !== 'partner') throw new Error('شریک فعال یافت نشد')
+    const capital = (p.capital ?? 0) + amount
+    if (!(Math.abs(capital) <= Number.MAX_SAFE_INTEGER)) throw new Error('مجموع سرمایه درست نیست')
+    await db.suppliers.update(partnerId, { capital })
     await movement({ date: Date.now(), type: 'capitalIn', amount, partnerName, note: note?.trim() || undefined })
   })
 }

@@ -42,7 +42,7 @@ try {
     await expense(day(2026, 8, 26), 9000)
     await db.settings.put({ key: 'partnershipStart', value: day(2026, 2, 21) })
     await db.suppliers.bulkAdd([
-      { name: 'شریک الف', kind: 'partner', balance: 0, share: 17, profitShareStart: new Date(2026, 7, 10).getTime() },
+      { name: 'شریک الف', kind: 'partner', balance: 0, share: 17, capital: 402000, profitShareStart: new Date(2026, 7, 10).getTime() },
       { name: 'شریک ب', kind: 'partner', balance: 0, share: 25, profitShareStart: new Date(2026, 8, 25).getTime() },
       { name: 'مالک آزمایشی', kind: 'partner', balance: 0, share: 100 }
     ])
@@ -93,11 +93,49 @@ try {
   await details.click()
   await partnerA.waitFor()
 
+  const capitalAccount = () => page.evaluate(async () => {
+    const { db } = await import('/src/db.ts')
+    const { netWorth } = await import('/src/lib/networth.ts')
+    const partner = await db.suppliers.filter(row => row.name === 'شریک الف').first()
+    const { cash, stock, loans, payables } = await netWorth()
+    const receipts = await db.cashMovements.filter(row => row.type === 'capitalIn' && row.partnerName === partner.name).toArray()
+    return { capital: partner.capital, balance: partner.balance, share: partner.share, cash, stock, loans, payables, receipts }
+  })
+  const before = await capitalAccount()
+  await partnerA.getByRole('button', { name: '＋ افزودن سرمایه' }).click()
+  const capital = page.getByRole('dialog', { name: 'سرمایه‌گذاری — شریک الف' })
+  const confirmCapital = capital.getByRole('button', { name: 'ثبت', exact: true })
+  await capital.waitFor()
+  assert.ok(await confirmCapital.isDisabled())
+  await capital.getByLabel('مبلغ نقدی *').fill('۵۰٬۰۰۰')
+  await capital.getByLabel('یادداشت (اختیاری)').fill('سرمایهٔ تازهٔ آزمایشی')
+  assert.match(await text(capital.getByLabel('پیش‌نمایش سرمایه')), /سرمایهٔ فعلی ۴۰۲٬۰۰۰ ؋ سرمایهٔ تازه ۵۰٬۰۰۰ ؋ سرمایه پس از ثبت ۴۵۲٬۰۰۰ ؋/)
+  assert.deepEqual(await capitalAccount(), before, 'preview makes no writes')
+  await confirmCapital.click()
+  await capital.waitFor({ state: 'hidden' })
+  const after = await capitalAccount()
+  assert.deepEqual({ ...after, receipts: [] }, { ...before, receipts: [], capital: 452000, cash: before.cash + 50000 })
+  assert.equal(after.receipts.length, 1)
+  assert.equal(after.receipts[0].amount, 50000)
+  assert.equal(after.receipts[0].date, now.getTime())
+  assert.equal(after.receipts[0].box, 'دکان')
+  assert.equal(after.receipts[0].note, 'سرمایهٔ تازهٔ آزمایشی')
+  assert.match(await text(partnerA), /سهم شریک از مفاد ۲٬۰۴۰ ؋/)
+
   // tap the year → the report opens on «امسال» with the same net; back returns home
   await year.click()
   await page.getByRole('heading', { name: 'راپورها' }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'امسال', exact: true }).getAttribute('aria-pressed'), 'true')
   assert.match(await text(page.getByRole('region', { name: 'مفاد', exact: true })), /مفاد خالص ۱۲٬۰۰۰ ؋/)
+  await page.getByRole('button', { name: /جزئیات و تحلیل کامل.*بازکردن/ }).click()
+  const partnerReport = page.getByText('شریک الف', { exact: false }).filter({ hasText: /۱۷/ }).first().locator('../..')
+  await partnerReport.getByRole('button', { name: '＋ سرمایه‌گذاری' }).click()
+  await capital.getByText('۴۵۲٬۰۰۰ ؋').first().waitFor()
+  await capital.getByRole('button', { name: 'بستن' }).click()
+  await partnerReport.getByRole('button', { name: 'جزئیات ←' }).click()
+  const history = page.getByRole('dialog', { name: 'جزئیات — شریک الف' })
+  await history.getByText('— سرمایهٔ تازهٔ آزمایشی').waitFor()
+  await history.getByRole('button', { name: 'بستن' }).click()
   await page.getByRole('button', { name: 'برگشت', exact: true }).click()
   await page.getByRole('heading', { name: 'خانه', exact: true }).waitFor()
 
@@ -113,7 +151,7 @@ try {
   assert.equal(await page.getByRole('button', { name: 'این ماه', exact: true }).getAttribute('aria-pressed'), 'true')
 
   assert.deepEqual(errors, [])
-  console.log('PASS home year: partner summaries open above shop totals; year and month reports agree, all display modes readable')
+  console.log('PASS home year: partner periods and totals, cash investment preview and posting, report form and audit history')
 } finally {
   await app.close()
 }
