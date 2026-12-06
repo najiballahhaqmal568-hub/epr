@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, type Product, type Variant } from '../db'
 import { fmtNum, fmtMoney, ageLabel } from '../lib/format'
@@ -58,6 +58,33 @@ export default function Inventory({
 
   const products = useLiveQuery(() => db.products.orderBy('name').filter((p) => !p.deleted).toArray(), [])
   const variants = useLiveQuery(() => db.variants.filter((v) => !v.deleted).toArray(), [])
+  const purchaseSources = useLiveQuery(async () => {
+    const [purchases, suppliers] = await Promise.all([
+      db.purchases.filter(p => !p.deleted && !p.directTrade && p.received !== false).toArray(),
+      db.suppliers.filter(s => !s.deleted).toArray()
+    ])
+    // تاریخ رسید گدام در خریدهای «در راه»، همان تاریخ ثبت خرید نیست.
+    purchases.sort((a, b) => (b.receivedAt ?? b.date) - (a.receivedAt ?? a.date) || (b.id ?? 0) - (a.id ?? 0))
+    return { purchases, suppliers }
+  }, [])
+  const suppliersByProduct = useMemo(() => {
+    const sources = new Map<number, Set<string>>()
+    if (!purchaseSources || !variants) return sources
+    const productOfVariant = new Map(variants.map(v => [v.id, v.productId]))
+    const supplierNames = new Map(purchaseSources.suppliers.map(s => [s.id, s.name.trim()]))
+    for (const purchase of purchaseSources.purchases) {
+      const supplierName = supplierNames.get(purchase.supplierId) || purchase.supplierName?.trim()
+      if (!supplierName) continue
+      for (const line of purchase.lines) {
+        const productId = productOfVariant.get(line.variantId)
+        if (productId === undefined || line.qty <= 0) continue
+        const names = sources.get(productId) ?? new Set<string>()
+        names.add(supplierName)
+        sources.set(productId, names)
+      }
+    }
+    return sources
+  }, [purchaseSources, variants])
 
   const byProduct = new Map<number, Variant[]>()
   variants?.forEach((v) => {
@@ -220,6 +247,7 @@ export default function Inventory({
         {sorted.length === 0 && <Empty text={searching ? 'هیچ جنسی با این جستجو پیدا نشد.' : 'هنوز جنسی ثبت نشده.'} hint={searching ? 'نام، سایز یا رنگ را کوتاه‌تر بنویسید.' : 'با «＋ افزودن بوت جدید» در بالا، بوت‌ها را با عکس اضافه کنید؛ فروشنده از عکس زودتر پیدا می‌کند.'} />}
         {sorted.map((p) => {
           const vs = byProduct.get(p.id!) ?? []
+          const [latestSupplier, ...earlierSuppliers] = suppliersByProduct.get(p.id!) ?? []
           const totalStock = vs.reduce((s, v) => s + v.stockQty, 0)
           // ارزش این جنس به قیمت تمام‌شده — همان تعریفی که «ارزش جنس گدام» در راپورها دارد
           const value = valueOf(vs)
@@ -242,6 +270,11 @@ export default function Inventory({
                   <p className="text-sm text-slate-500">
                     {p.brand} {p.category && `· ${p.category}`}
                   </p>
+                  {purchaseSources && variants && (
+                    <p className="mt-1 text-sm text-slate-600">
+                      {latestSupplier ? <>آخرین تأمین‌کننده: <strong>{latestSupplier}</strong></> : 'تأمین‌کننده ثبت نشده'}
+                    </p>
+                  )}
                 </div>
                 <div className="inventory-product-total">
                   <p>{fmtNum(totalStock)} جوړه</p>
@@ -275,6 +308,11 @@ export default function Inventory({
               </button>
               {expandedProductId === p.id && (
                 <div className="inventory-product-details">
+                  {earlierSuppliers.length > 0 && (
+                    <p className="mb-2 break-words text-sm text-slate-600">
+                      تأمین‌کنندگان قبلی: {earlierSuppliers.join('، ')}
+                    </p>
+                  )}
                   <div className="flex flex-wrap gap-1">
                     {vs.map((v) => (
                       <button

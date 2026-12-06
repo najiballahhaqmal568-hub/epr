@@ -73,7 +73,7 @@ try {
       reorderAtCartons: 1,
       createdAt: Date.now() - 180 * day
     })
-    await add('variants', {
+    const firstVariantId = await add('variants', {
       productId,
       size: '42',
       color: 'سیاه',
@@ -85,7 +85,7 @@ try {
       lowStock: 2,
       lastPurchaseAt: Date.now() - 150 * day
     })
-    await add('variants', {
+    const secondVariantId = await add('variants', {
       productId,
       size: '43',
       color: 'نصواری',
@@ -97,6 +97,22 @@ try {
       lowStock: 2,
       lastPurchaseAt: Date.now() - 20 * day
     })
+    await add('products', { name: 'موجودی اولیهٔ آزمایشی', createdAt: Date.now() })
+    const supplierId = await add('suppliers', { name: 'فروشندهٔ کابل', balance: 0 })
+    const purchase = {
+      supplierId,
+      supplierName: 'نام پیشین فروشنده',
+      lines: [
+        { variantId: firstVariantId, productName: modelName, size: '42', color: 'سیاه', qty: 7, unitCost: 1000 },
+        { variantId: secondVariantId, productName: modelName, size: '43', color: 'نصواری', qty: 1, unitCost: 1000 }
+      ],
+      total: 8000,
+      paid: 8000
+    }
+    await add('purchases', { ...purchase, date: Date.now() - 45 * day, received: true, receivedAt: Date.now() - 3 * day })
+    await add('purchases', { ...purchase, date: Date.now() - 10 * day, supplierId: 900, supplierName: 'فروشندهٔ هرات' })
+    await add('purchases', { ...purchase, date: Date.now() - 2 * day, received: false, supplierId: 901, supplierName: 'فروشندهٔ خرید در راه' })
+    await add('purchases', { ...purchase, date: Date.now() - day, deleted: true, supplierId: 902, supplierName: 'فروشندهٔ خرید باطل' })
   }, { modelName })
 
   await page.reload()
@@ -129,6 +145,10 @@ try {
   assert.match(await list.innerText(), /معادل کارتنی/)
   assert.match(await list.innerText(), /خرید مجدد/)
   assert.match(await list.innerText(), /در گدام/)
+  const productRow = list.getByRole('button', { name: new RegExp(modelName) })
+  await productRow.getByText('آخرین تأمین‌کننده: فروشندهٔ کابل').waitFor()
+  await list.getByRole('button', { name: /موجودی اولیهٔ آزمایشی.*تأمین‌کننده ثبت نشده/ }).waitFor()
+  assert.doesNotMatch(await list.innerText(), /نام پیشین فروشنده|فروشندهٔ خرید در راه|فروشندهٔ خرید باطل/)
 
   const beforeCancel = await page.evaluate(async () => {
     const request = indexedDB.open('shoeErp')
@@ -140,7 +160,9 @@ try {
     })
     return JSON.stringify({ products: await getAll('products'), variants: await getAll('variants'), adjustments: await getAll('adjustments') })
   })
-  await list.getByRole('button', { name: new RegExp(modelName) }).click()
+  await productRow.click()
+  await list.getByText('تأمین‌کنندگان قبلی: فروشندهٔ هرات', { exact: true }).waitFor()
+  assert.doesNotMatch(await list.innerText(), /فروشندهٔ خرید در راه|فروشندهٔ خرید باطل/)
   await list.getByRole('button', { name: 'ویرایش مشخصات جنس' }).click()
   await page.getByRole('heading', { name: 'ویرایش بوت' }).waitFor()
   await page.getByRole('region', { name: 'مشخصات اصلی' }).waitFor()
@@ -213,7 +235,7 @@ try {
     accessFlags.readOnly = false
   })
 
-  console.log('PASS: inventory hierarchy, product/photo identity, value/age/reorder/carton signals, cancel safety, search, and responsive widths')
+  console.log('PASS: inventory supplier labels and history, product identity, cancel safety, search, and responsive widths')
 } finally {
   await browser?.close()
   server.kill()
