@@ -91,6 +91,8 @@ export interface Supplier extends Synced {
   note?: string
   /** فیصدی سهم شریک از مفاد */
   share?: number
+  /** شروع سهم شریک در مفاد و مصارف، به تاریخ روز محلی */
+  profitShareStart?: number
   /** سرمایهٔ این شریک = ارزش جنس گدام (برای مالک) */
   stockCapital?: boolean
   /** سرمایهٔ ثبت‌شدهٔ سال جاری شراکت */
@@ -234,6 +236,8 @@ export function landingUnpaidOf(p: Purchase): number {
 }
 
 export interface Payment extends Synced {
+  /** تاریخ شروع سهم؛ date تاریخ ثبت تبدیل قرض به سرمایه است. */
+  capitalConversion?: { profitShareStart: number }
   goodsReceipt?: CustomerGoodsReceiptMeta
   /** Freight receipt: amount = −unpaid customer share; stable sale link, no local IDs. */
   shipping?: { saleUuid: string; total: number; customerShare: number; received: number }

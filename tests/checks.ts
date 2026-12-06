@@ -125,6 +125,7 @@ import { kindFigures, per100, salesBuckets, waterfall } from '../src/lib/reportF
 import { ErrorBoundary } from '../src/components/ErrorBoundary'
 import { rebuildCosts } from '../src/lib/costing'
 import { addPartner, startYear, settleYear, listPartners, totalCapital, remainingCapital, setPartnerCapital, setPartnerShare, setYearStart } from '../src/lib/partnership'
+import { partnershipProfitShares, previewPartnershipProfit } from '../src/lib/partnershipProfit'
 import { getServerConfig, isPasswordRecoveryUrl, passwordRecoveryRedirectUrl } from '../src/lib/supa'
 import { dailyExpenseItems, dailyReminderItems, setShopClosed } from '../src/lib/dailyExpenses'
 import { productReorderInfo } from '../src/lib/reorder'
@@ -3913,6 +3914,55 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       eq('قرض کم شد', (await db.suppliers.get(lenderId))!.balance, 150000)
       eq('بعد از پرداخت هم مفاد صفر است', (await settlement()).yearProfit, 0)
       is('مالک همچنان تنها شریک است', (await db.suppliers.get(meId))!.kind, 'partner')
+    }
+  },
+  {
+    name: 'شروع سهم شریک از تاریخ دلخواه و ثبت تبدیل در روز تأیید',
+    run: async () => {
+      const day = startOfDay(Date.now() - 2 * 86_400_000)
+      const beforeDay = startOfDay(day - 1)
+      const owner = await db.suppliers.add({ name: 'مالک', balance: 0, kind: 'partner', share: 100, capital: 50_000 })
+      await db.settings.put({ key: 'partnershipStart', value: beforeDay })
+      await seedCash(50_000)
+      const l = await db.suppliers.add({ name: 'شریک آزمایشی', balance: 0, kind: 'lender' })
+      await addLoan(l, 'شریک آزمایشی', 10_000, beforeDay)
+      const variant = await makeVariant({ purchasePrice: 100 })
+      await setOpeningStock(variant, 2)
+      // Product cost is in the opening assets as well as the cash.
+      await db.suppliers.update(owner, { capital: 50_200 })
+      await addSale(sell(variant, 1, 3_100, { date: beforeDay + 1 }))
+      await addExpense({ date: beforeDay + 2, categoryName: 'کرایه', type: 'business', amount: 500 })
+      await addSale(sell(variant, 1, 10_100, { date: day }))
+      await addExpense({ date: day + 1, categoryName: 'کرایه', type: 'business', amount: 2_000 })
+      await addExpense({ date: day + 2, categoryName: 'خانه', type: 'home', amount: 900 }, 'مالک')
+      const preview = await previewPartnershipProfit(day)
+      eq('مفاد فروش در خود روز آغاز', preview?.grossProfit ?? 0, 10_000)
+      eq('فقط مصارف تجارت دوره', preview?.businessExpenses ?? 0, 2_000)
+      eq('مفاد خالص دوره', preview?.netProfit ?? 0, 8_000)
+      await throws('تاریخ آینده رد می‌شود', () => convertLoanToCapital(l, 17, Date.now() + 2 * 86_400_000))
+      await throws('تاریخ قبل از سال باز رد می‌شود', () => convertLoanToCapital(l, 17, beforeDay - 1))
+      const before = await settlement()
+      const conversionTime = Date.now()
+      await convertLoanToCapital(l, 17, day + 40_000)
+      const partner = await db.suppliers.get(l)
+      is('قرض صفر و سرمایه ثبت شد', partner?.balance === 0 && partner.capital === 10_000, true)
+      is('تاریخ سهم از ابتدای روز انتخاب شده', partner?.profitShareStart, day)
+      const audit = await db.payments.filter(p => p.partyId === l && p.capitalConversion !== undefined).first()
+      is('تاریخ سند تبدیل امروز و آغاز سهم جداست', audit !== undefined && audit.date >= conversionTime && audit.capitalConversion?.profitShareStart === day, true)
+      await throws('تبدیل دوباره رد می‌شود', () => convertLoanToCapital(l, 17, day))
+      await throws('حذف عادی سند تبدیل رد می‌شود', () => deletePayment(audit!.id!))
+      const after = await settlement()
+      eq('صندوق ثابت است', after.cash, before.cash)
+      eq('گدام ثابت است', after.stockValue, before.stockValue)
+      eq('مفاد کل ثابت است', after.yearProfit, before.yearProfit)
+      is('کنترل حساب‌ها سالم', (await runIntegrityCheck()).mismatches.length, 0)
+      const partners = await listPartners()
+      const shares = await partnershipProfitShares(partners, after.yearProfit, beforeDay)
+      eq('سهم شریک ۱۷٪ از ۸۰۰۰ است', shares[partners.findIndex(p => p.id === l)], 1_360)
+      eq('مفاد قبل از تاریخ به مالک می‌رسد و مجموع برابر می‌ماند', shares.reduce((sum, share) => sum + share, 0), 10_500)
+      const settled = await settleYear({ choices: {}, payCash: true, yearProfit: after.yearProfit, withdrawnBy: name => name === 'مالک' ? 900 : 0, expectedShares: shares })
+      eq('تصفیه همان سهم را می‌پردازد', settled.paid.find(p => p.name === 'شریک آزمایشی')?.amount ?? 0, 1_360)
+      is('پیش‌نمایش دورهٔ بسته رد می‌شود', await previewPartnershipProfit(day), null)
     }
   },
   {

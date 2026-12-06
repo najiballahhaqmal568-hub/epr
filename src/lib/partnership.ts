@@ -16,9 +16,10 @@
  * «دارایی خالص منهای سرمایهٔ شرکا» است و هرگز با دست تایپ نمی‌شود.
  */
 import { db, type Supplier } from '../db'
-import { afn, allocate, addPartnerWithdrawal, recordCapitalCash } from './ops'
+import { afn, addPartnerWithdrawal, recordCapitalCash } from './ops'
 import { netWorth } from './networth'
 import { fmtMoney, startOfDay } from './format'
+import { partnershipProfitShares } from './partnershipProfit'
 
 export const PARTNERSHIP_START = 'partnershipStart'
 
@@ -101,11 +102,15 @@ export async function removePartner(id: number): Promise<void> {
  */
 export async function setPartnerShare(id: number, share: number): Promise<void> {
   if (!Number.isFinite(share) || share <= 0 || share >= 100) throw new Error('فیصدی سهم باید بین ۱ و ۹۹ باشد')
-  const p = await db.suppliers.get(id)
-  if (!p || p.deleted || p.kind !== 'partner') throw new Error('شریک یافت نشد')
-  const others = (await listPartners()).filter((x) => x.id !== id).reduce((s, x) => s + (x.share ?? 0), 0)
-  if (others + share >= 100) throw new Error('مجموع فیصدی شرکا باید کمتر از ۱۰۰٪ بماند تا سهمی برای مالک بماند')
-  await db.suppliers.update(id, { share })
+  await db.transaction('rw', db.suppliers, async () => {
+    const p = await db.suppliers.get(id)
+    if (!p || p.deleted || p.kind !== 'partner') throw new Error('شریک یافت نشد')
+    const others = (await listPartners())
+      .filter(x => x.id !== id && (x.profitShareStart !== undefined) === (p.profitShareStart !== undefined))
+      .reduce((sum, x) => sum + (x.share ?? 0), 0)
+    if (others + share >= 100) throw new Error('مجموع فیصدی شرکا باید کمتر از ۱۰۰٪ بماند تا سهمی برای مالک بماند')
+    await db.suppliers.update(id, { share })
+  })
 }
 
 /**
@@ -177,6 +182,7 @@ export interface SettleInput {
   /** مفاد/نقص خالص سال و برداشت هر شریک — از همان صفحه می‌آید */
   yearProfit: number
   withdrawnBy: (name: string) => number
+  expectedShares?: number[]
 }
 
 export interface SettleResult {
@@ -190,32 +196,31 @@ export interface SettleResult {
  * سال باز می‌ماند؛ نه اینکه نصف شرکا تصفیه شده باشند و نصف دیگر نه.
  */
 export async function settleYear(input: SettleInput): Promise<SettleResult> {
-  const partners = await listPartners()
   const result: SettleResult = { paid: [], exited: [] }
-
-  // سهم هر شریک با allocate: جمع سهم‌ها دقیقاً برابر مفاد سال (گرد کردن جدا یک افغانی کم/زیاد می‌ساخت).
-  // بخشی که به هیچ شریکی نرسیده (مجموع فیصدی کمتر از ۱۰۰) در خانهٔ آخر می‌ماند و تقسیم نمی‌شود.
-  const weights = partners.map((p) => p.share ?? 0)
-  const unassigned = Math.max(0, 100 - weights.reduce((x, y) => x + y, 0))
-  const parts = allocate(Math.abs(input.yearProfit), [...weights, unassigned]).slice(0, partners.length)
-  const plan = partners.map((p, i) => {
-    const share = input.yearProfit < 0 ? -parts[i] : parts[i]
-    const pay = share - input.withdrawnBy(p.name)
-    return { p, pay, choice: input.choices[p.id!] ?? ('take' as SettleChoice) }
-  })
-
-  // بدون ثبت پرداخت، سهمی که «گرفته می‌شود» یا سرمایهٔ شریکِ خارج‌شونده هیچ‌جا نمی‌نشیند: صندوق و سرمایه
-  // همان می‌ماند و سال نو دوباره همان مفاد را نشان می‌دهد (بار بعد دوباره تقسیم می‌شود). پس رد می‌شود.
-  if (!input.payCash) {
-    const unpaid = plan.filter(({ p, pay, choice }) => (choice === 'take' && pay > 0) || (choice === 'exit' && (p.capital ?? 0) + pay > 0))
-    if (unpaid.length) {
-      throw new Error(`بدون ثبت پرداخت از صندوق نمی‌شود سال را بست: سهمِ ${unpaid.map(({ p }) => p.name).join('، ')} هیچ‌جا ثبت نمی‌شود. «پرداخت‌ها از صندوق ثبت شود» را روشن کنید یا برای آن‌ها «دوباره سرمایه‌گذاری» را انتخاب کنید.`)
+  await db.transaction('rw', [
+    db.suppliers, db.settings, db.cashMovements, db.sales, db.returns, db.expenses,
+    db.variants, db.payments, db.purchases, db.adjustments, db.customers, db.products, db.syncState
+  ], async () => {
+    const partners = await listPartners()
+    const yearStart = Number((await db.settings.get(PARTNERSHIP_START))?.value ?? 0)
+    const closedThrough = Number((await db.settings.get('partnershipClosedThrough'))?.value ?? 0)
+    const cutoff = Date.now() + 1
+    const shares = await partnershipProfitShares(partners, input.yearProfit, Math.max(yearStart, closedThrough), cutoff)
+    const expected = input.expectedShares
+    if (expected && (expected.length !== shares.length || expected.some((share, index) => share !== shares[index]))) {
+      throw new Error('سهم‌ها تغییر کردند. حساب تازه را بررسی و دوباره تأیید کنید.')
     }
-  }
-
-  // پرداخت‌ها، سرمایه‌ها و تاریخ سال نو در یک transaction: اگر پول صندوق برای یکی کافی نباشد،
-  // هیچ پرداختی ثبت نمی‌شود و سال باز می‌ماند — نه اینکه نصف شرکا پول گرفته باشند.
-  await db.transaction('rw', db.suppliers, db.settings, db.cashMovements, async () => {
+    const plan = partners.map((p, i) => ({
+      p,
+      pay: shares[i] - input.withdrawnBy(p.name),
+      choice: input.choices[p.id!] ?? 'take'
+    }))
+    if (!input.payCash) {
+      const unpaid = plan.filter(({ p, pay, choice }) => (choice === 'take' && pay > 0) || (choice === 'exit' && (p.capital ?? 0) + pay > 0))
+      if (unpaid.length) {
+        throw new Error(`بدون ثبت پرداخت از صندوق نمی‌شود سال را بست: سهمِ ${unpaid.map(({ p }) => p.name).join('، ')} هیچ‌جا ثبت نمی‌شود. «پرداخت‌ها از صندوق ثبت شود» را روشن کنید یا برای آن‌ها «دوباره سرمایه‌گذاری» را انتخاب کنید.`)
+      }
+    }
     for (const { p, pay, choice } of plan) {
       if (choice === 'exit') {
         const total = (p.capital ?? 0) + pay
@@ -235,7 +240,10 @@ export async function settleYear(input: SettleInput): Promise<SettleResult> {
       // «فایده را می‌گیرد» با نقص: نقص از سرمایه کم می‌شود
       else if (pay < 0) await db.suppliers.update(p.id!, { capital: Math.max(0, (p.capital ?? 0) + pay) })
     }
-    await db.settings.put({ key: PARTNERSHIP_START, value: Date.now() + 1000 })
+    await db.settings.bulkPut([
+      { key: PARTNERSHIP_START, value: Date.now() + 1000 },
+      { key: 'partnershipClosedThrough', value: cutoff }
+    ])
   })
 
   return result

@@ -7,6 +7,7 @@ import { addCapital, addPartnerWithdrawal, afn } from '../../lib/ops'
 import { netWorth } from '../../lib/networth'
 import { addPartner, setPartnerCapital, setPartnerShare, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
 import { parseNum } from '../../lib/format'
+import { partnershipProfitShares } from '../../lib/partnershipProfit'
 import Row from './Row'
 
 /**
@@ -39,6 +40,11 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
   )
   const nw = useLiveQuery(() => netWorth(), [])
   const yearStart = useLiveQuery(async () => Number((await db.settings.get('partnershipStart'))?.value ?? 0), [])
+  const closedThrough = useLiveQuery(async () => Number((await db.settings.get('partnershipClosedThrough'))?.value ?? 0), [])
+  const conversions = useLiveQuery(() => historyFor
+    ? db.payments.filter(p => !p.deleted && p.capitalConversion !== undefined &&
+        partners?.some(partner => partner.id === p.partyId && partner.name === historyFor) === true).toArray()
+    : [], [historyFor, partners])
 
   const stockValue = nw?.stock ?? 0
   const inTransit = nw?.inTransit ?? 0
@@ -51,6 +57,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
   const assets = nw?.assets ?? 0
 
   const start = yearStart ?? 0
+  const sharePeriodStart = Math.max(start, closedThrough ?? 0)
   // سندهای نوِ خانه/شخصی کل مبلغ را نگه می‌دارند، حتی اگر بخشی قرض باشد.
   // حرکت صندوقِ همان سند دوباره جمع نمی‌شود؛ سندهای قدیمی همچنان از حرکت صندوق خوانده می‌شوند.
   const legacyDraws = movements?.filter((m) =>
@@ -71,6 +78,10 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
 
   const historyRows = historyFor
     ? [
+        ...(conversions ?? []).map(p => ({
+          key: `conversion-${p.id}`, date: p.date, amount: p.amount,
+          note: `شروع سهم: ${fmtDateShort(p.capitalConversion!.profitShareStart)}`, label: 'تبدیل قرض به سرمایه'
+        })),
         ...(movements ?? [])
           .filter((m) => m.partnerName === historyFor && !m.drawAccountedByExpense)
           .map((m) => ({ key: `movement-${m.id}`, date: m.date, amount: m.amount, note: m.note, label: m.type === 'capitalIn' ? 'سرمایه‌گذاری' : 'برداشت/مصرف' })),
@@ -114,6 +125,9 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
             </p>
             <p className="text-sm font-bold text-teal-700">سرمایه: {fmtMoney(p.capital ?? 0)}</p>
           </div>
+          {p.profitShareStart !== undefined && (
+            <p className="mt-1 text-xs text-slate-500">شروع سهم در مفاد و مصارف: {fmtDateShort(p.profitShareStart)}</p>
+          )}
           <p className="mt-1 text-xs text-slate-500">برداشت/مصرف امسال: {fmtMoney(wSince(p.name))}</p>
           <div className="mt-2 flex gap-4">
             <button
@@ -186,7 +200,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
           </div>
         </div>
       )}
-      {(partners?.length ?? 0) > 0 && shareSum !== 100 && (
+      {(partners?.length ?? 0) > 0 && !partners?.some(p => p.profitShareStart !== undefined) && shareSum !== 100 && (
         <p className="mb-2 text-xs font-bold text-red-600">⚠️ مجموع فیصدی‌ها {fmtNum(shareSum)}٪ است — باید ۱۰۰٪ شود.</p>
       )}
       <div className="flex gap-2">
@@ -357,6 +371,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
           wSince={wSince}
           wSum={wSum}
           yearProfit={yearProfit}
+          sharePeriodStart={sharePeriodStart}
           onClose={() => setShowSettle(false)}
         />
       )}
@@ -378,6 +393,7 @@ function SettleModal({
   wSince,
   wSum,
   yearProfit,
+  sharePeriodStart,
   onClose
 }: {
   partners: import('../../db').Supplier[]
@@ -391,6 +407,7 @@ function SettleModal({
   wSince: (n: string) => number
   wSum: number
   yearProfit: number
+  sharePeriodStart: number
   onClose: () => void
 }) {
   const [choices, setChoices] = useState<Record<number, SettleChoice>>({})
@@ -400,16 +417,17 @@ function SettleModal({
   // تأیید دومرحله‌ای: برای بستن سال باید عبارت دقیق تایپ شود
   const [confirmStr, setConfirmStr] = useState('')
 
-  const shareOf = (p: import('../../db').Supplier) => Math.round((yearProfit * (p.share ?? 0)) / 100)
-  const payableOf = (p: import('../../db').Supplier) => shareOf(p) - wSince(p.name)
+  const shares = useLiveQuery(() => partnershipProfitShares(partners, yearProfit, sharePeriodStart), [partners, yearProfit, sharePeriodStart])
 
   async function closeYear() {
+    if (!shares) return
     try {
       await settleYear({
         choices,
         payCash,
         yearProfit,
-        withdrawnBy: wSince
+        withdrawnBy: wSince,
+        expectedShares: shares
       })
       setDone(true)
     } catch (e) {
@@ -440,8 +458,13 @@ function SettleModal({
         <Row label="مجموع سرمایه‌ها" value={fmtMoney(partners.reduce((s, p) => s + (p.capital ?? 0), 0))} red />
         <Row label="فایده/نقص خالص سال" value={fmtMoney(yearProfit)} bold teal={yearProfit >= 0} red={yearProfit < 0} />
       </div>
-      {partners.map((p) => {
-        const pay = payableOf(p)
+      {partners.some(p => p.profitShareStart !== undefined) && (
+        <p className="mb-2 text-xs text-slate-600">سهم تاریخ‌دار از مفاد و مصارف ثبت‌شدهٔ دورهٔ خودش محاسبه می‌شود. باقی‌مانده طبق نسبت سهم‌های قبلی تقسیم می‌شود.</p>
+      )}
+      {shares === undefined && <p role="status">در حال محاسبهٔ سهم‌ها…</p>}
+      {shares && partners.map((p, index) => {
+        const profitShare = shares[index]
+        const pay = profitShare - wSince(p.name)
         return (
           <div key={p.id} className="mb-2 rounded-xl bg-slate-50 p-3 text-sm">
             <div className="flex justify-between font-bold text-slate-800">
@@ -451,7 +474,7 @@ function SettleModal({
               <span className={pay >= 0 ? 'text-teal-700' : 'text-red-600'}>قابل پرداخت: {fmtMoney(pay)}</span>
             </div>
             <p className="text-xs text-slate-500">
-              سهم: {fmtMoney(shareOf(p))} − برداشت‌ها: {fmtMoney(wSince(p.name))} · سرمایه: {fmtMoney(p.capital ?? 0)}
+              سهم: {fmtMoney(profitShare)} − برداشت‌ها: {fmtMoney(wSince(p.name))} · سرمایه: {fmtMoney(p.capital ?? 0)}
             </p>
             <select
               className={inputCls + ' mt-2'}
@@ -476,7 +499,7 @@ function SettleModal({
       <Field label="برای تأیید، عبارت «بستن سال» را دقیق بنویسید *">
         <input className={inputCls} value={confirmStr} onChange={(e) => setConfirmStr(e.target.value)} placeholder="بستن سال" />
       </Field>
-      <PrimaryBtn disabled={confirmStr.trim() !== 'بستن سال'} onClick={closeYear}>
+      <PrimaryBtn disabled={confirmStr.trim() !== 'بستن سال' || !shares} onClick={closeYear}>
         ✓ بستن سال و شروع سال جدید
       </PrimaryBtn>
     </Modal>

@@ -5,7 +5,7 @@ import { validateDirectBackup } from './directTradeBackup'
 import { validateCustomerGoodsReceiptBackup, validateCustomerGoodsReceiptConflictEvidence } from './customerGoodsReceiptBackup'
 import { calculateShipping, type ShippingAmounts } from './shipping'
 import { checkPurchaseReturn, checkReturn, priorReturnsOf, priorSupplierReturnsOf } from './returns'
-import { fmtMoney } from './format'
+import { fmtMoney, startOfDay } from './format'
 import { afn, boxOf, postCashMovement as movement, SHOP_BOX } from './financialPosting'
 import { db, makeSku, newUuid, SYNC_TABLES, landingUnpaidOf, landingSarrafOwed, saleCashPaid, saleCreditAmount, DEFAULT_EXPENSE_CATEGORIES, type Customer, type Variant, type Sale, type SaleLine, type HistoricalGoodsLine, type Purchase, type PurchaseLine, type Payment, type Expense, type Adjustment, type ReturnDoc, type CashMovement, type Supplier, type LenderAction } from '../db'
 
@@ -34,6 +34,7 @@ function assertOrdinaryPurchase(purchase: Purchase): void {
 function assertOrdinaryPayment(payment: Payment): void {
   if (payment.goodsReceipt) throw new Error(GOODS_RECEIPT_ERROR)
   if (payment.directPayment) throw new Error(DIRECT_PAYMENT_ERROR)
+  if (payment.capitalConversion) throw new Error('سند تبدیل قرض به سرمایه جداگانه حذف یا اصلاح نمی‌شود')
 }
 
 /**
@@ -1988,33 +1989,51 @@ export async function giveGoodsToLender(
 /**
  * تبدیل قرض به سرمایهٔ شریک — روزی که قرض‌دهنده شریک می‌شود.
  * قرضش صفر و به همان اندازه سرمایه می‌شود؛ صندوق تغییر نمی‌کند چون پول قبلاً آمده بود.
- * تاریخ شروع سال شراکت همان روز گذاشته می‌شود تا مفادِ پیش از آن مالِ مالک بماند.
+ * تاریخ ثبت سند تبدیل و تاریخ آغاز سهم در مفاد جدا هستند.
  */
-export async function convertLoanToCapital(lenderId: number, share: number): Promise<number> {
+export async function convertLoanToCapital(lenderId: number, share: number, effectiveDate = Date.now()): Promise<number> {
+  if (!Number.isFinite(share) || share <= 0 || share >= 100) throw new Error('فیصدی سهم باید بیشتر از صفر و کمتر از ۱۰۰ باشد')
   return db.transaction('rw', db.payments, db.suppliers, db.settings, async () => {
-    const l = await db.suppliers.get(lenderId)
-    if (!l) throw new Error('قرض‌دهنده یافت نشد')
+    const now = Date.now()
+    const profitShareStart = startOfDay(effectiveDate)
+    if (!Number.isFinite(profitShareStart) || profitShareStart <= 0 || profitShareStart > startOfDay(now))
+      throw new Error('تاریخ شروع سهم باید معتبر و تا امروز باشد')
+    const [year, closed, datedPartners, l] = await Promise.all([
+      db.settings.get('partnershipStart'),
+      db.settings.get('partnershipClosedThrough'),
+      db.suppliers.filter(p => !p.deleted && p.kind === 'partner' && p.profitShareStart !== undefined).toArray(),
+      db.suppliers.get(lenderId)
+    ])
+    const yearStart = Number(year?.value ?? 0)
+    const closedThrough = Number(closed?.value ?? 0)
+    if (profitShareStart < startOfDay(Math.max(yearStart, closedThrough)))
+      throw new Error('تاریخ شروع سهم باید در سال باز شراکت باشد')
+    if (datedPartners.reduce((sum, p) => sum + (p.share ?? 0), share) >= 100)
+      throw new Error('مجموع سهم‌های تاریخ‌دار باید کمتر از ۱۰۰٪ باشد')
+    if (!l || l.deleted || l.kind !== 'lender') throw new Error('قرض‌دهنده یافت نشد')
     const owed = afn(l.balance)
     if (owed <= 0) throw new Error('قرضی برای تبدیل وجود ندارد')
     // سند صفر شدن قرض — بدون حرکت صندوق
     await db.payments.add({
-      date: Date.now(),
+      date: now,
       partyType: 'supplier',
       partyId: lenderId,
       partyName: l.name,
       amount: owed,
       note: 'تبدیل قرض به سرمایهٔ شریک',
-      cashDelta: 0
+      cashDelta: 0,
+      capitalConversion: { profitShareStart }
     })
     await db.suppliers.update(lenderId, {
       kind: 'partner',
       balance: 0,
       capital: (l.capital ?? 0) + owed,
-      share
+      share,
+      profitShareStart
     })
     // سال شراکتِ جاری ادامه دارد: شروعِ نو برداشت‌های تا امروز را از مفاد سال می‌انداخت و زیان ساختگی می‌ساخت
-    // (سرمایهٔ نو و دارایی به یک اندازه بالا رفتند، پس عدد سال بی تغییر می‌ماند). فقط اگر سالی شروع نشده، امروز.
-    if (!Number((await db.settings.get('partnershipStart'))?.value ?? 0)) await db.settings.put({ key: 'partnershipStart', value: Date.now() })
+    // سرمایهٔ نو و دارایی به یک اندازه زیاد می‌شوند؛ شروع سال باز حفظ می‌شود.
+    if (!yearStart) await db.settings.put({ key: 'partnershipStart', value: Math.max(profitShareStart, closedThrough) })
     return owed
   })
 }
@@ -3247,7 +3266,7 @@ export async function resetAllData(): Promise<void> {
   await db.syncState.delete('expenseReminderDismissed')
 }
 
-const KEEP_SETTINGS = ['supaUrl', 'supaKey', 'pinHash', 'cachedProfile', 'expenseReminderOn', 'expenseReminderHour', 'partnershipStart']
+const KEEP_SETTINGS = ['supaUrl', 'supaKey', 'pinHash', 'cachedProfile', 'expenseReminderOn', 'expenseReminderHour', 'partnershipStart', 'partnershipClosedThrough']
 
 /** ریست این دستگاه: دیتابیس محلی پاک می‌شود؛ اطلاعات با همگام‌سازی از سرور برمی‌گردد */
 export async function resetLocalDevice(): Promise<void> {
