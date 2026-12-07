@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useSubmitOnce } from '../../lib/useSubmitOnce'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Expense, type ExpenseCategory } from '../../db'
-import { addExpense, addPartnerWithdrawal, deleteExpense } from '../../lib/ops'
+import { addExpense, addPartnerWithdrawal, deleteExpense, hasUnlistedOwnerShare } from '../../lib/ops'
 import { fmtMoney, parseNum } from '../../lib/format'
 import { offerUndo } from '../../lib/undo'
 import { Modal, Field, inputCls, PrimaryBtn } from '../../components/ui'
@@ -11,7 +11,7 @@ import { TYPE_LABELS, type ExpenseMode } from './labels'
 export function NewExpenseModal({ onClose, preset }: { onClose: () => void; preset?: { date?: number; category?: ExpenseCategory } }) {
   const [mode, setMode] = useState<ExpenseMode>('business')
   const [categoryId, setCategoryId] = useState<number | ''>(preset?.category?.id ?? '')
-  const [partnerId, setPartnerId] = useState<number | ''>('')
+  const [shareRecipient, setShareRecipient] = useState('')
   const [amount, setAmount] = useState(preset?.category?.dailyDefaultAmount ? String(preset.category.dailyDefaultAmount) : '')
   const [paymentMode, setPaymentMode] = useState<'cash' | 'credit' | 'mixed'>(preset?.category?.dailyDefaultPaymentMode ?? 'cash')
   const [cashPart, setCashPart] = useState('')
@@ -36,17 +36,21 @@ export function NewExpenseModal({ onClose, preset }: { onClose: () => void; pres
     ? ['business', 'home', 'personal', 'partner']
     : ['business', 'home', 'personal', 'withdrawal']
   const needsPartner = hasPartners && mode !== 'business'
-  // اگر فقط یک شریک باشد، خودکار انتخاب می‌شود
-  const soloPartner = partners?.length === 1 ? partners[0] : undefined
-  const chosenPartner = partners?.find((x) => x.id === partnerId) ?? soloPartner
+  const presetDate = preset?.date ? preset.date + 12 * 60 * 60 * 1000 : undefined
+  const showOwnerShare = (mode === 'home' || mode === 'personal')
+    && partners !== undefined && hasUnlistedOwnerShare(partners, presetDate ?? Date.now())
+  const ownerSelected = showOwnerShare && shareRecipient === 'owner'
+  const soloPartner = !showOwnerShare && partners?.length === 1 ? partners[0] : undefined
+  const chosenPartner = shareRecipient === '' ? soloPartner : partners?.find((x) => String(x.id) === shareRecipient)
 
   async function save() {
     const amt = parseNum(amount)
     if (amt <= 0) return setError('مبلغ را وارد کنید')
     try {
-      if (needsPartner && !chosenPartner) return setError('انتخاب کنید این پول از سهم چه کسی کم شود')
+      if (needsPartner && !ownerSelected && !chosenPartner) return setError('انتخاب کنید این پول از سهم چه کسی کم شود')
       if (mode === 'partner') {
-        await addPartnerWithdrawal(chosenPartner!.name, amt, note.trim() || undefined)
+        if (!chosenPartner) return setError('شریک را انتخاب کنید')
+        await addPartnerWithdrawal(chosenPartner.name, amt, note.trim() || undefined)
         onClose()
         return
       }
@@ -58,7 +62,7 @@ export function NewExpenseModal({ onClose, preset }: { onClose: () => void; pres
       } else {
         catId = undefined
       }
-      const e: Expense = { date: preset?.date ? preset.date + 12 * 60 * 60 * 1000 : Date.now(), categoryId: catId, categoryName: catName, amount: amt, note: note.trim() || undefined, type }
+      const e: Expense = { date: presetDate ?? Date.now(), categoryId: catId, categoryName: catName, amount: amt, note: note.trim() || undefined, type }
       if (mode !== 'withdrawal') {
         const cashPaid = paymentMode === 'cash' ? amt : paymentMode === 'credit' ? 0 : parseNum(cashPart)
         const creditAmount = amt - cashPaid
@@ -75,7 +79,7 @@ export function NewExpenseModal({ onClose, preset }: { onClose: () => void; pres
         e.cashPaid = cashPaid
         e.creditAmount = creditAmount
       }
-      const expenseId = await addExpense(e, needsPartner ? chosenPartner!.name : undefined)
+      const expenseId = await addExpense(e, ownerSelected ? null : needsPartner ? chosenPartner?.name : undefined)
       offerUndo(`مصرف ${fmtMoney(e.amount)} (${e.categoryName}) ثبت شد`, () => deleteExpense(expenseId))
       onClose()
     } catch (err) {
@@ -102,13 +106,13 @@ export function NewExpenseModal({ onClose, preset }: { onClose: () => void; pres
           : mode === 'partner'
             ? 'برداشت/مصرف شریک — آخر سال از سهم فایدهٔ همان شریک کم می‌شود.'
             : 'در مفاد تجارت حساب نمی‌شود و کل مبلغ از سهم مالک/شریک انتخاب‌شده کم می‌شود.'}
-        {needsPartner && mode !== 'partner' && ' این پول آخر سال از سهم همان شریک کم می‌شود.'}
       </p>
 
       {needsPartner && (
         <Field label={mode === 'partner' ? 'کدام شریک؟ *' : 'از سهم چه کسی کم شود؟ *'}>
-          <select className={inputCls} value={partnerId} onChange={(e) => setPartnerId(e.target.value ? Number(e.target.value) : '')}>
+          <select className={inputCls} value={ownerSelected ? 'owner' : chosenPartner?.id ?? ''} onChange={(e) => setShareRecipient(e.target.value)}>
             <option value="">انتخاب کنید...</option>
+            {showOwnerShare && <option value="owner">سهم مالک</option>}
             {partners?.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}

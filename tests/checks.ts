@@ -2775,6 +2775,73 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
     }
   },
   {
+    name: 'سهم مالک و شریک هر دو در فرم مصرف خانه و شخصی قابل انتخاب‌اند',
+    run: async () => {
+      const catId = await db.expenseCategories.add({ name: 'کتگوری آزمایشی' })
+      const partnerId = await db.suppliers.add({ name: 'شریک آزمایشی', kind: 'lender', balance: 1000 })
+      const creditorId = await db.suppliers.add({ name: 'طلبکار آزمایشی', kind: 'expenseCreditor', balance: 0 })
+      await seedCash(5000)
+      const variantId = await makeVariant({ stockQty: 7 })
+      await convertLoanToCapital(partnerId, 30)
+
+      const host = document.createElement('div')
+      document.body.append(host)
+      const root = createRoot(host)
+      let saves = 0
+      const click = (label: string) => Array.from(host.querySelectorAll('button'))
+        .find(button => button.textContent?.trim() === label)!.click()
+      try {
+        root.render(createElement(NewExpenseModal, { onClose: () => { saves++ } }))
+        await waitUntil(() => host.textContent?.includes('کتگوری آزمایشی') === true)
+        click('خانه')
+        await waitUntil(() => host.querySelectorAll('select').length === 2)
+        const [recipient, category] = host.querySelectorAll('select')
+        is('سهم مالک و شریک در فهرست‌اند', Array.from(recipient.options).map(option => option.text).join('، '),
+          'انتخاب کنید...، سهم مالک، شریک آزمایشی')
+        is('شریک یگانه پیش‌فرض نیست', recipient.value, '')
+        chooseSelect(category, String(catId))
+        fillInput(host.querySelector('input[inputmode="numeric"]')!, '600')
+        click('ذخیره')
+        await waitUntil(() => host.textContent?.includes('انتخاب کنید این پول از سهم چه کسی کم شود') === true)
+        eq('بدون انتخاب سهم سندی ثبت نشد', await db.expenses.count(), 0)
+        chooseSelect(recipient, 'owner')
+        click('نقد و قرض')
+        await waitUntil(() => host.querySelectorAll('select').length === 3)
+        fillInput(host.querySelectorAll('input[inputmode="numeric"]')[1], '200')
+        chooseSelect(host.querySelectorAll('select')[2], String(creditorId))
+        click('ذخیره')
+        await waitUntil(() => saves === 1)
+
+        click('شخصی')
+        await waitUntil(() => host.textContent?.includes('مصرف شخصی حساب می‌شود') === true)
+        is('سهم مالک در فرم شخصی هم موجود است', Array.from(recipient.options).some(option => option.text === 'سهم مالک'), true)
+        chooseSelect(recipient, String(partnerId))
+        click('نقدی')
+        await waitUntil(() => host.querySelectorAll('select').length === 2)
+        fillInput(host.querySelector('input[inputmode="numeric"]')!, '100')
+        click('ذخیره')
+        await waitUntil(() => saves === 2)
+      } finally {
+        root.unmount()
+        host.remove()
+      }
+
+      const expenses = await db.expenses.toArray()
+      const home = expenses.find(expense => expense.type === 'home')!
+      const personal = expenses.find(expense => expense.type === 'personal')!
+      is('مصرف خانه به سهم مالک ثبت شد', home.partnerName, undefined)
+      eq('کل مصرف خانه در برداشت مالک ثبت شد', home.drawAmount ?? 0, 600)
+      is('مصرف شخصی به نام شریک ثبت شد', personal.partnerName, 'شریک آزمایشی')
+      eq('صندوق فقط به اندازهٔ پرداخت نقدی کم شد', await cashBalance(), 4700)
+      eq('باقی مصرف به حساب طلبکار نشست', (await db.suppliers.get(creditorId))!.balance, 400)
+      eq('گدام دست نخورده ماند', (await db.variants.get(variantId))!.stockQty, 7)
+      eq('مفاد تجارت تغییر نکرد', await profitAndLoss(), 0)
+      const movement = (await db.cashMovements.filter(row => row.type === 'homeExpense' && row.refId === home.id).first())!
+      is('سند صندوق به نام شریک نیست', movement.partnerName, undefined)
+      is('مصرف مالک دوبار حساب نمی‌شود', movement.drawAccountedByExpense, true)
+    }
+  },
+  {
     name: 'مصارف روزانه — روز باز، عقب‌مانده و روز بسته',
     run: async () => {
       const day1 = Date.parse('2026-08-10T12:00:00')

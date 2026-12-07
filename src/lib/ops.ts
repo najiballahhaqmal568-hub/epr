@@ -2217,8 +2217,16 @@ export const expenseCashPaid = (expense: Expense): number =>
 
 export const expenseCreditAmount = (expense: Expense): number => afn(expense.creditAmount ?? 0)
 
+/** سهمی که در تاریخ مصرف به شرکای ثبت‌شده اختصاص نیافته، سهم مالک است. */
+export function hasUnlistedOwnerShare(partners: Supplier[], date: number): boolean {
+  const assignedShare = partners
+    .filter((partner) => partner.profitShareStart === undefined || partner.profitShareStart <= date)
+    .reduce((sum, partner) => sum + (partner.share ?? 0), 0)
+  return assignedShare < 100 - 1e-9
+}
+
 /** ثبت مصرف نقدی، قرضی یا ترکیبی؛ کل مصرف امروز حساب می‌شود و فقط بخش نقدی از صندوق می‌رود. */
-export async function addExpense(expense: Expense, partnerName?: string): Promise<number> {
+export async function addExpense(expense: Expense, partnerName?: string | null): Promise<number> {
   expense.amount = afn(expense.amount)
   const cashPaid = expenseCashPaid(expense)
   const creditAmount = expenseCreditAmount(expense)
@@ -2233,7 +2241,12 @@ export async function addExpense(expense: Expense, partnerName?: string): Promis
   return db.transaction('rw', db.expenses, db.cashMovements, db.suppliers, async () => {
     if (expense.drawAmount !== undefined) {
       const activePartners = await db.suppliers.filter((x) => !x.deleted && x.kind === 'partner').toArray()
-      if (activePartners.length > 0) {
+      // انتخاب صریح سهم مالکِ ثبت‌نشده با null انجام می‌شود.
+      if (partnerName === null) {
+        if (!hasUnlistedOwnerShare(activePartners, expense.date)) {
+          throw new Error('سهم مالک در فهرست ثبت شده است؛ نام او را انتخاب کنید')
+        }
+      } else if (activePartners.length > 0) {
         const partner = activePartners.find((x) => x.name === expense.partnerName)
         if (!partner) throw new Error('انتخاب کنید این مصرف از سهم کدام شریک کم شود')
         expense.partnerName = partner.name
@@ -2257,8 +2270,6 @@ export async function addExpense(expense: Expense, partnerName?: string): Promis
         amount: -cashPaid,
         box: expense.box,
         drawAccountedByExpense: expense.drawAmount !== undefined,
-        // مصرف خانه/شخصی و برداشت باید به نام یک شریک ثبت شود، وگرنه آخر سال
-        // از سهم هیچ‌کس کم نمی‌شود و بار آن روی همهٔ شرکا می‌افتد
         ...(partnerName ? { partnerName } : {}),
         note: expense.categoryName
       })
