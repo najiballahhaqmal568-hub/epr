@@ -86,11 +86,13 @@ export function LandingCostModal({ onClose }: { onClose: () => void }) {
           const on = picked.includes(p.id!)
           return (
             <button
+              type="button"
               key={p.id}
+              aria-pressed={on}
               onClick={() => setPicked((ps) => (on ? ps.filter((x) => x !== p.id) : [...ps, p.id!]))}
-              className={`mb-1 flex w-full items-center justify-between rounded-xl p-2.5 text-right ${on ? 'bg-amber-100' : 'bg-slate-50'}`}
+              className={`mb-1 block w-full rounded-xl p-2.5 text-right wrap-anywhere ${on ? 'bg-amber-100' : 'bg-slate-50'}`}
             >
-              <span className="text-sm">
+              <span className="block text-sm">
                 <b>{on ? '✓ ' : ''}{p.supplierName}</b>
                 <span className="block text-xs text-slate-500">
                   {fmtDate(p.date)} · {fmtNum(pairs)} جوړه · {fmtMoney(p.total)}
@@ -99,6 +101,17 @@ export function LandingCostModal({ onClose }: { onClose: () => void }) {
                   <span className="block text-xs text-amber-600">مصارف قبلی: {fmtMoney(p.landingCost!)}</span>
                 )}
               </span>
+              {p.lines.map((line, index) => (
+                <span key={index} className="mt-1.5 block border-t border-slate-200 pt-1.5">
+                  <strong className="block text-sm">{line.productName?.trim() || 'نام جنس ثبت نشده'}</strong>
+                  <span className="block text-xs text-slate-600">
+                    {fmtNum(line.qty)} جوړه
+                    {line.size?.trim() && ` · سایز ${line.size}`}
+                    {line.color?.trim() && ` · رنگ ${line.color}`}
+                    {' · فی جوړه '}{fmtMoney(line.unitCost)}
+                  </span>
+                </span>
+              ))}
             </button>
           )
         })}
