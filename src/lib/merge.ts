@@ -10,7 +10,7 @@
  * مثبت به مقصد) تا کنترل حساب‌ها و همگام‌سازی موبایل‌های دیگر هم درست بماند.
  */
 import { weightedCost, applyRebuiltCosts } from './costing'
-import { db, type Product, type Variant } from '../db'
+import { db, newUuid, type Product, type Variant } from '../db'
 
 /** کلمه‌هایی که فقط بسته‌بندی را می‌گویند، نه نام جنس را */
 const PACK_WORDS = new Set([
@@ -140,16 +140,18 @@ export async function mergeProducts(targetId: number, sourceIds: number[]): Prom
         const total = twin.stockQty + qty
         // قیمت میانگین است نه پول، پس گرد نمی‌شود — وگرنه با بازسازی فرق می‌کند
         const price = weightedCost(twin.stockQty, twin.purchasePrice, qty, v.purchasePrice)
-        await db.variants.update(twin.id!, {
+        // فاکتورها به سایز مبدأ اشاره می‌کنند. زنجیرهٔ یکجاشدن با شناسهٔ ثابت می‌ماند.
+        const uuid = v.uuid ?? newUuid()
+        const mergedVariantUuids = [...new Set([...(twin.mergedVariantUuids ?? []), uuid, ...(v.mergedVariantUuids ?? [])])]
+        const combined = {
           stockQty: total,
           purchasePrice: price,
-          lastPurchaseAt: Math.max(twin.lastPurchaseAt ?? 0, v.lastPurchaseAt ?? 0) || undefined
-        })
-        // نسخهٔ در حافظه هم تازه می‌شود — اگر جنس سومی هم به همین سایز بیاید،
-        // میانگینش باید روی عددِ نو حساب شود، نه عددِ کهنه
-        twin.stockQty = total
-        twin.purchasePrice = price
-        await db.variants.update(v.id!, { stockQty: 0, deleted: true })
+          lastPurchaseAt: Math.max(twin.lastPurchaseAt ?? 0, v.lastPurchaseAt ?? 0) || undefined,
+          mergedVariantUuids
+        }
+        await db.variants.update(twin.id!, combined)
+        Object.assign(twin, combined)
+        await db.variants.update(v.id!, { uuid, stockQty: 0, deleted: true })
         result.combined++
       }
       // کارتن‌بندی مقصد اگر نبود، از مبدأ گرفته می‌شود

@@ -55,6 +55,8 @@ export interface Variant extends Synced {
   lowStock: number
   /** آخرین باری که این سایز خریداری/رسید شد — برای سن جنس در گدام */
   lastPurchaseAt?: number
+  /** پیوند خریدهای سایزهای یکجاشده، بدون دست زدن به سند اصلی */
+  mergedVariantUuids?: string[]
 }
 
 export interface Customer extends Synced {
@@ -93,6 +95,7 @@ export interface Supplier extends Synced {
   share?: number
   /** شروع سهم شریک در مفاد و مصارف، به تاریخ روز محلی */
   profitShareStart?: number
+  shareHistory?: { from: number; previous: number; share: number; recordedAt: number }[]
   /** سرمایهٔ این شریک = ارزش جنس گدام (برای مالک) */
   stockCapital?: boolean
   /** سرمایهٔ ثبت‌شدهٔ سال جاری شراکت */

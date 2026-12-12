@@ -235,6 +235,38 @@ try {
     accessFlags.readOnly = false
   })
 
+  // Multiple merges keep references to the original invoices, including a nested merge.
+  const merged = await page.evaluate(async () => {
+    const { db } = await import('/src/db.ts')
+    const { addPurchase } = await import('/src/lib/ops.ts')
+    const { netWorth } = await import('/src/lib/networth.ts')
+    const { mergeProducts } = await import('/src/lib/merge.ts')
+    const ids = []
+    const now = Date.now()
+    for (let i = 0; i < 4; i++) {
+      const name = ['آفتاب', 'آفتاب بوجی', 'آفتاب کارتنی', 'آفتاب جفت'][i]
+      const supplierName = ['غزنی', 'بامیان', 'بلخ', 'پروان'][i]
+      const productId = await db.products.add({ name, createdAt: now })
+      ids.push(productId)
+      const variantId = await db.variants.add({ productId, size: '42', color: 'سیاه', stockQty: 0, purchasePrice: 0, retailPrice: 1500, wholesalePrice: 1300, lowStock: 2 })
+      const supplierId = await db.suppliers.add({ name: supplierName, balance: 0 })
+      const qty = i + 1
+      await addPurchase({ date: now - (4 - i) * 86400000, supplierId, supplierName, total: qty * 1000, paid: 0,
+        lines: [{ variantId, productName: name, size: '42', color: 'سیاه', qty, unitCost: 1000 }] })
+    }
+    const snapshot = async () => ({ assets: await netWorth(), purchases: await db.purchases.toArray(), cash: await db.cashMovements.toArray() })
+    const before = await snapshot()
+    await mergeProducts(ids[1], [ids[3]])
+    await mergeProducts(ids[0], [ids[1], ids[2]])
+    return { before, after: await snapshot(), traces: await db.adjustments.filter(a => a.note?.includes('یکجا شدن')).count() }
+  })
+  assert.deepEqual(merged.after, merged.before)
+  assert.equal(merged.traces, 6)
+  const mergedRow = list.getByRole('button', { name: /آفتاب.*آخرین تأمین‌کننده: پروان/ })
+  await mergedRow.click({ timeout: 5000 })
+  assert.match(await mergedRow.innerText(), /۱۰ جوړه/)
+  await list.getByText('تأمین‌کنندگان قبلی: بلخ، بامیان، غزنی', { exact: true }).waitFor({ timeout: 5000 })
+
   console.log('PASS: inventory supplier labels and history, product identity, cancel safety, search, and responsive widths')
 } finally {
   await browser?.close()

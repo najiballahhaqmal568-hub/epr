@@ -5,6 +5,12 @@ export function fmtNum(n: number): string {
   return nf.format(n)
 }
 
+const shareNumber = new Intl.NumberFormat('fa-AF', { maximumFractionDigits: 12 })
+
+export function fmtShare(share: number): string {
+  return shareNumber.format(share) + '٪'
+}
+
 export function fmtMoney(n: number): string {
   return `${nf.format(n)} ؋`
 }

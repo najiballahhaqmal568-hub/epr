@@ -125,7 +125,7 @@ import { kindFigures, per100, salesBuckets, waterfall } from '../src/lib/reportF
 import { ErrorBoundary } from '../src/components/ErrorBoundary'
 import { rebuildCosts } from '../src/lib/costing'
 import { addPartner, startYear, settleYear, listPartners, totalCapital, remainingCapital, setPartnerCapital, setPartnerShare, setYearStart } from '../src/lib/partnership'
-import { partnershipProfitShares, previewPartnershipProfit } from '../src/lib/partnershipProfit'
+import { partnerTradingSummaries, partnershipProfitShares, previewPartnershipProfit } from '../src/lib/partnershipProfit'
 import { getServerConfig, isPasswordRecoveryUrl, passwordRecoveryRedirectUrl } from '../src/lib/supa'
 import { dailyExpenseItems, dailyReminderItems, setShopClosed } from '../src/lib/dailyExpenses'
 import { productReorderInfo } from '../src/lib/reorder'
@@ -3981,6 +3981,72 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       eq('قرض کم شد', (await db.suppliers.get(lenderId))!.balance, 150000)
       eq('بعد از پرداخت هم مفاد صفر است', (await settlement()).yearProfit, 0)
       is('مالک همچنان تنها شریک است', (await db.suppliers.get(meId))!.kind, 'partner')
+    }
+  },
+  {
+    name: 'شریک میان سال، تغییر فیصدی و تسویه با فیصدی هر دوره',
+    run: async () => {
+      const day = startOfDay(Date.now() - 3 * 86_400_000)
+      const beforeDay = startOfDay(day - 1)
+      const changeDay = startOfDay(Date.now() - 86_400_000)
+      await seedCash(50_000)
+      const variant = await makeVariant({ purchasePrice: 100 })
+      await setOpeningStock(variant, 2)
+      await db.settings.put({ key: 'partnershipStart', value: beforeDay })
+      await db.suppliers.add({ name: 'مالک', balance: 0, kind: 'partner', capital: 50_200, share: 100 })
+      await addExpense({ date: beforeDay, categoryName: 'کرایه', type: 'business', amount: 10_000 })
+      await addSale(sell(variant, 1, 10_100, { date: day }))
+      await addSale(sell(variant, 1, 5_100, { date: changeDay }))
+      await addExpense({ date: changeDay + 1, categoryName: 'کرایه', type: 'business', amount: 6_000 })
+      const before = await netWorth()
+      const input = { name: 'شریک نقدی', capital: 20_000, share: 17, bringsCash: true }
+      await throws('روز پیش از سال رد شود', () => addPartner({ ...input, profitShareStart: beforeDay - 1 }))
+      await throws('روز آینده رد شود', () => addPartner({ ...input, profitShareStart: Date.now() + 2 * 86_400_000 }))
+      const now = Date.now()
+      const id = await addPartner({ ...input, profitShareStart: day + 500 })
+      await throws('پیش از شراکت رد شود', () => setPartnerShare(id, 20, beforeDay))
+      await setPartnerShare(id, 20, changeDay + 500)
+      await throws('پیش از آخرین تغییر رد شود', () => setPartnerShare(id, 21, day))
+      const partners = await listPartners()
+      const mate = partners.find(p => p.id === id)!
+      is('آغاز سهم از نیمه‌شب است', mate.profitShareStart, day)
+      is('تاریخچهٔ تغییر', mate.shareHistory?.length === 1 && mate.shareHistory[0].previous === 17 &&
+        mate.shareHistory[0].from === changeDay && mate.shareHistory[0].share === 20 && mate.shareHistory[0].recordedAt >= now, true)
+      const movements = await db.cashMovements.filter(m => m.partnerName === mate.name).toArray()
+      is('یک ورود پول در تاریخ ثبت', movements.length === 1 && movements[0].date >= now && movements[0].type === 'capitalIn', true)
+      const after = await netWorth()
+      eq('ورود سرمایه', after.cash - before.cash, 20_000)
+      eq('ارزش گدام ثابت است', after.stock, before.stock)
+      eq('قرض ثابت است', after.payables, before.payables)
+      eq('مفاد تجارت ثابت است', after.assets - await totalCapital(), -1_000)
+      const row = (await partnerTradingSummaries(partners)).find(r => r.partner.id === id)!
+      eq('مصرف پیش از شراکت نیامد', row.summary!.businessExpenses, 6_000)
+      eq('سهم خانه از دو دوره، ۱۷۰۰ منهای ۲۰۰', row.share, 1_500)
+      const shares = await partnershipProfitShares(partners, -1_000, beforeDay)
+      eq('سهم همان دو دوره در حساب سال', shares[partners.indexOf(mate)], 1_500)
+      eq('تمام زیان و مفاد بین مالک و شریک تقسیم شد', shares.reduce((a, b) => a + b, 0), -1_000)
+      const result = await settleYear({ choices: {}, payCash: true, withdrawnBy: () => 0, yearProfit: -1_000, expectedShares: shares })
+      eq('پرداخت واقعی همان سهم است', result.paid[0].amount, 1_500)
+      await throws('تغییر دورهٔ بسته رد شود', () => setPartnerShare(id, 22, changeDay))
+      is('کنترل حساب‌ها سالم', (await runIntegrityCheck()).mismatches.length, 0)
+    }
+  },
+  {
+    name: 'فیصدی گذشته در سهم جدید و تبدیل قرض هم رعایت شود',
+    run: async () => {
+      const day = startOfDay(Date.now() - 3 * 86_400_000)
+      const input = { name: 'شریک', capital: 1_000, share: 80, bringsCash: true, profitShareStart: day }
+      const id = await addPartner(input)
+      await setPartnerShare(id, 10)
+      await setPartnerShare(id, 15)
+      await throws('در روز شروع ۸۰ + ۲۰ جا ندارد', () => addPartner({ ...input, name: 'تازه', share: 20 }))
+      const lender = await db.suppliers.add({ name: 'قرض‌دهنده', kind: 'lender', balance: 1_000 })
+      await throws('تبدیل سهم اضافی رد شود', () => convertLoanToCapital(lender, 20, day))
+      eq('قرض دست‌نخورده', (await db.suppliers.get(lender))!.balance, 1_000)
+      const second = await addPartner({ name: 'تازه', capital: 2_000, share: 20, bringsCash: true })
+      is('سهم پیش‌فرض امروز', (await db.suppliers.get(second))?.profitShareStart, startOfDay())
+      eq('اصلاح همان روز ثبت شد', (await db.suppliers.get(id))!.shareHistory!.length, 2)
+      eq('ثبت ناکام ورود پول نداشت', await cashBalance(), 3_000)
     }
   },
   {

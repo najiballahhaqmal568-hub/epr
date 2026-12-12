@@ -19,6 +19,7 @@ import { db, type Supplier } from '../db'
 import { afn, addPartnerWithdrawal, recordCapitalCash } from './ops'
 import { netWorth } from './networth'
 import { fmtMoney, startOfDay } from './format'
+import { checkShareRoom, effectiveShareDate } from './shareSchedule'
 import { partnershipProfitShares } from './partnershipProfit'
 
 export const PARTNERSHIP_START = 'partnershipStart'
@@ -48,6 +49,8 @@ export interface AddPartnerInput {
   share: number
   /** پول نو می‌آورد و همین حالا وارد صندوق می‌شود */
   bringsCash?: boolean
+  /** در فورم میان سال روز آغاز سهم مشخص می‌شود. */
+  profitShareStart?: number
 }
 
 /**
@@ -59,23 +62,38 @@ export async function addPartner(input: AddPartnerInput): Promise<number> {
   const name = input.name.trim()
   const capital = afn(input.capital)
   if (!name) throw new Error('نام شریک را بنویسید')
-  if (capital <= 0) throw new Error('سرمایه باید بیشتر از صفر باشد')
-  if (input.share <= 0 || input.share >= 100) throw new Error('فیصدی سهم باید بین ۱ و ۹۹ باشد')
+  if (!Number.isFinite(capital) || capital <= 0) throw new Error('سرمایه باید بیشتر از صفر باشد')
+  if (!Number.isFinite(input.share) || input.share <= 0 || input.share >= 100) throw new Error('فیصدی سهم باید بین ۱ و ۹۹ باشد')
 
-  if (!input.bringsCash) {
-    const left = await remainingCapital()
-    if (capital > left)
-      throw new Error(
-        `سرمایه از باقی‌ماندهٔ دارایی بیشتر است. باقی‌مانده: ${left} ؋. اگر پول نو می‌آورد، گزینهٔ نقد را بزنید.`
-      )
-  }
+  return db.transaction('rw', [db.suppliers, db.settings, db.cashMovements, db.variants, db.customers, db.purchases], async () => {
+    if (!input.bringsCash) {
+      const left = await remainingCapital()
+      if (capital > left)
+        throw new Error(
+          `سرمایه از باقی‌ماندهٔ دارایی بیشتر است. باقی‌مانده: ${left} ؋. اگر پول نو می‌آورد، گزینهٔ نقد را بزنید.`
+        )
+    }
 
-  const shareSum = (await listPartners()).reduce((s, p) => s + (p.share ?? 0), 0)
-  if (shareSum + input.share >= 100) throw new Error('مجموع فیصدی شرکا باید کمتر از ۱۰۰٪ بماند تا سهمی برای مالک بماند')
+    const partners = await listPartners()
+    const now = Date.now()
+    const period = input.profitShareStart !== undefined || input.bringsCash
+      ? await effectiveShareDate(input.profitShareStart ?? now, now) : undefined
+    if (period) {
+      checkShareRoom(partners.filter(p => p.profitShareStart !== undefined), input.share, period.from)
+    } else {
+      // ویزارد افتتاح سال سهم مالک را از باقیمانده می‌سازد.
+      checkShareRoom(partners, input.share, now)
+    }
 
-  const id = (await db.suppliers.add({ name, balance: 0, kind: 'partner', capital, share: input.share })) as number
-  if (input.bringsCash) await recordCapitalCash(name, capital)
-  return id
+    const id = await db.suppliers.add({
+      name, balance: 0, kind: 'partner', capital, share: input.share,
+      ...(period && { profitShareStart: period.from })
+    })
+    if (input.bringsCash) await recordCapitalCash(name, capital, 'سرمایهٔ آغاز شراکت')
+    if (period && !period.yearStart) await db.settings.put({ key: PARTNERSHIP_START, value: period.from })
+    if (id === undefined) throw new Error('شناسهٔ شریک ثبت نشد')
+    return id
+  })
 }
 
 /** اصلاح سرمایهٔ یک شریک — با همان محافظ */
@@ -100,16 +118,24 @@ export async function removePartner(id: number): Promise<void> {
  * اصلاح فیصدی سهم یک شریک در میان سال.
  * سهم مالک همیشه باقی‌ماندهٔ ۱۰۰٪ است، پس مجموع شرکا باید زیر ۱۰۰٪ بماند.
  */
-export async function setPartnerShare(id: number, share: number): Promise<void> {
+export async function setPartnerShare(id: number, share: number, effectiveDate = Date.now()): Promise<void> {
   if (!Number.isFinite(share) || share <= 0 || share >= 100) throw new Error('فیصدی سهم باید بین ۱ و ۹۹ باشد')
-  await db.transaction('rw', db.suppliers, async () => {
+  await db.transaction('rw', db.suppliers, db.settings, async () => {
     const p = await db.suppliers.get(id)
     if (!p || p.deleted || p.kind !== 'partner') throw new Error('شریک یافت نشد')
+    const recordedAt = Date.now()
+    const { from } = await effectiveShareDate(effectiveDate, recordedAt)
+    const history = p.shareHistory ?? []
+    if (from < (p.profitShareStart ?? 0)) throw new Error('تاریخ تغییر پیش از آغاز شراکت است')
+    if (from < (history[history.length - 1]?.from ?? 0)) throw new Error('تاریخ تغییر پیش از آخرین تغییر فیصدی است')
+    if (p.share === share) return
     const others = (await listPartners())
       .filter(x => x.id !== id && (x.profitShareStart !== undefined) === (p.profitShareStart !== undefined))
-      .reduce((sum, x) => sum + (x.share ?? 0), 0)
-    if (others + share >= 100) throw new Error('مجموع فیصدی شرکا باید کمتر از ۱۰۰٪ بماند تا سهمی برای مالک بماند')
-    await db.suppliers.update(id, { share })
+    checkShareRoom(others, share, from)
+    await db.suppliers.update(id, {
+      share,
+      shareHistory: [...history, { from, previous: p.share ?? 0, share, recordedAt }]
+    })
   })
 }
 

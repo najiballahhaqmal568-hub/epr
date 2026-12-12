@@ -57,7 +57,8 @@ export default function Inventory({
   }, [openReorder])
 
   const products = useLiveQuery(() => db.products.orderBy('name').filter((p) => !p.deleted).toArray(), [])
-  const variants = useLiveQuery(() => db.variants.filter((v) => !v.deleted).toArray(), [])
+  const allVariants = useLiveQuery(() => db.variants.toArray(), [])
+  const variants = useMemo(() => allVariants?.filter(v => !v.deleted), [allVariants])
   const purchaseSources = useLiveQuery(async () => {
     const [purchases, suppliers] = await Promise.all([
       db.purchases.filter(p => !p.deleted && !p.directTrade && p.received !== false).toArray(),
@@ -69,8 +70,17 @@ export default function Inventory({
   }, [])
   const suppliersByProduct = useMemo(() => {
     const sources = new Map<number, Set<string>>()
-    if (!purchaseSources || !variants) return sources
+    if (!purchaseSources || !variants || !allVariants) return sources
     const productOfVariant = new Map(variants.map(v => [v.id, v.productId]))
+    const merged = new Map<string, number>()
+    for (const v of variants) {
+      for (const uuid of v.mergedVariantUuids ?? []) merged.set(uuid, v.productId)
+    }
+    for (const v of allVariants) {
+      if (!v.deleted || !v.uuid) continue
+      const productId = merged.get(v.uuid)
+      if (productId !== undefined) productOfVariant.set(v.id, productId)
+    }
     const supplierNames = new Map(purchaseSources.suppliers.map(s => [s.id, s.name.trim()]))
     for (const purchase of purchaseSources.purchases) {
       const supplierName = supplierNames.get(purchase.supplierId) || purchase.supplierName?.trim()
@@ -84,7 +94,7 @@ export default function Inventory({
       }
     }
     return sources
-  }, [purchaseSources, variants])
+  }, [purchaseSources, variants, allVariants])
 
   const byProduct = new Map<number, Variant[]>()
   variants?.forEach((v) => {

@@ -20,7 +20,8 @@ import {
   type OpeningLenderGoodsLine,
   type LenderGoodsMode
 } from '../../lib/ops'
-import { fmtNum, fmtMoney, fmtDate, fmtDateShort, parseNum, toDateInput, fromDateInput, jalaliMonthWindow, startOfDay } from '../../lib/format'
+import { fmtNum, fmtMoney, fmtShare, fmtDate, fmtDateShort, parseNum, toDateInput, fromDateInput, startOfDay } from '../../lib/format'
+import PartnershipDateField from '../../components/PartnershipDateField'
 import { datedShare, previewPartnershipProfit } from '../../lib/partnershipProfit'
 import { Modal, Field, inputCls, PrimaryBtn, Empty } from '../../components/ui'
 import { buildLenderLedger, summarizeLenderAccount } from '../../lib/ledger'
@@ -145,11 +146,8 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
   const [editingLenderDoc, setEditingLenderDoc] = useState<Payment | null>(null)
   // تأیید دومرحله‌ای شراکت: نام دقیق باید تایپ شود
   const [partnerConfirmName, setPartnerConfirmName] = useState('')
-  const [partnerDate, setPartnerDate] = useState<number | null>(null)
-  const [choosePartnerDate, setChoosePartnerDate] = useState(false)
-  const [partnerMonthOffset, setPartnerMonthOffset] = useState(0)
-  const partnerToday = startOfDay()
-  const shareDate = choosePartnerDate ? partnerDate : partnerToday
+  const [partnerDate, setPartnerDate] = useState<number | null>()
+  const shareDate = partnerDate === undefined ? startOfDay() : partnerDate
   const requestedDate = mode === 'partner' ? shareDate : null
   const profitPreview = useLiveQuery(async () => {
     if (requestedDate === null) return null
@@ -991,9 +989,7 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
           onClick={() => {
             setMode(mode === 'partner' ? 'none' : 'partner')
             setShareStr(String(fairShare))
-            setChoosePartnerDate(false)
-            setPartnerDate(null)
-            setPartnerMonthOffset(0)
+            setPartnerDate(undefined)
             setPartnerConfirmName('')
             setError('')
           }}
@@ -1026,24 +1022,12 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
             <span className="font-bold text-purple-800">{fmtNum(100 - fairShare)}٪</span> برای شما
           </p>
           <Field label="فیصدی سهم او از مفاد (خودتان تعیین می‌کنید)">
-            <input className={inputCls} inputMode="numeric" value={shareStr} onChange={(e) => setShareStr(e.target.value)} />
+            <input className={inputCls} inputMode="decimal" value={shareStr} onChange={(e) => setShareStr(e.target.value)} />
           </Field>
           <p className="mb-2 text-xs text-slate-500">
             ⚠️ زحمت روزانهٔ خودتان را هم در نظر بگیرید — یا فیصدی‌تان بیشتر باشد، یا برای خود معاش ماهانه تعیین کنید.
           </p>
-          <Field label="شروع سهم در مفاد و مصارف تجارت">
-            <select className={inputCls} value={choosePartnerDate ? 'custom' : 'today'} onChange={e => setChoosePartnerDate(e.target.value === 'custom')}>
-              <option value="today">از امروز</option>
-              <option value="custom">از تاریخ دلخواه</option>
-            </select>
-          </Field>
-          {choosePartnerDate && (
-            <PartnershipDatePicker today={partnerToday} date={partnerDate} monthOffset={partnerMonthOffset}
-              onDateChange={setPartnerDate} onMonthChange={offset => {
-                setPartnerMonthOffset(offset)
-                setPartnerDate(null)
-              }} />
-          )}
+          <PartnershipDateField date={partnerDate} onDateChange={setPartnerDate} />
           {shareDate !== null && selectedProfit === null && (
             <p role="alert" className="mb-2 text-sm text-red-700">تاریخ شروع سهم باید در سال باز شراکت باشد.</p>
           )}
@@ -1056,7 +1040,7 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
               <p>مفاد فروش پس از برگشتی‌ها: {fmtMoney(selectedProfit.grossProfit)}</p>
               <p>مصارف تجارت: {fmtMoney(selectedProfit.businessExpenses)}</p>
               <p>مفاد/نقص خالص: {fmtMoney(selectedProfit.netProfit)}</p>
-              <p className="font-bold">سهم تقریبی شریک ({fmtNum(parseNum(shareStr))}٪): {fmtMoney(datedShare(selectedProfit.netProfit, parseNum(shareStr)))}</p>
+              <p className="font-bold">سهم تقریبی شریک ({fmtShare(parseNum(shareStr))}): {fmtMoney(datedShare(selectedProfit.netProfit, parseNum(shareStr)))}</p>
               <p className="text-xs text-slate-600">سهم از روز انتخاب‌شده حساب می‌شود. سند تبدیل قرض به سرمایه به تاریخ امروز ثبت می‌شود.</p>
             </div>
           )}
@@ -1083,7 +1067,7 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
               }
             }}
           >
-            {choosePartnerDate ? 'تأیید نهایی — ثبت تاریخ شروع سهم' : 'تأیید نهایی — از امروز شریک است'}
+            {partnerDate !== undefined ? 'تأیید نهایی — ثبت تاریخ شروع سهم' : 'تأیید نهایی — از امروز شریک است'}
           </PrimaryBtn>
         </div>
       )}
@@ -1152,34 +1136,6 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
       {l.note && <p className="mt-3 text-xs text-slate-400">یادداشت: {l.note}</p>}
       {ledger.length > 0 && <p className="mt-2 text-xs text-slate-400">اولین قسط: {fmtDateShort(ledger[0].date)}</p>}
     </Modal>
-  )
-}
-
-function PartnershipDatePicker({ today, date, monthOffset, onDateChange, onMonthChange }: {
-  today: number
-  date: number | null
-  monthOffset: number
-  onDateChange: (date: number | null) => void
-  onMonthChange: (offset: number) => void
-}) {
-  const month = jalaliMonthWindow(today, monthOffset)
-  return (
-    <>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <button type="button" className="party-action px-2 py-1" onClick={() => onMonthChange(monthOffset - 1)}>ماه قبل</button>
-        <span aria-live="polite">{month.label}</span>
-        <button type="button" className="party-action px-2 py-1 disabled:opacity-40"
-          disabled={monthOffset === 0} onClick={() => onMonthChange(monthOffset + 1)}>ماه بعد</button>
-      </div>
-      <Field label="روز شروع سهم (هجری شمسی)">
-        <select className={inputCls} value={date ?? ''} onChange={e => onDateChange(e.target.value ? Number(e.target.value) : null)}>
-          <option value="">روز را انتخاب کنید</option>
-          {month.days.map((day, index) => (
-            <option key={day} value={day} disabled={day > today}>{fmtNum(index + 1)}</option>
-          ))}
-        </select>
-      </Field>
-    </>
   )
 }
 

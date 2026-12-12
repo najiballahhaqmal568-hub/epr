@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db } from '../../db'
-import { fmtNum, fmtMoney, fmtDate, fmtDateShort, toDateInput, fromDateInput } from '../../lib/format'
+import { fmtShare, fmtMoney, fmtDate, fmtDateShort, toDateInput, fromDateInput } from '../../lib/format'
 import { Modal, Field, inputCls, PrimaryBtn, Card } from '../../components/ui'
 import { addPartnerWithdrawal, afn } from '../../lib/ops'
+import PartnershipDateField from '../../components/PartnershipDateField'
 import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import { netWorth } from '../../lib/networth'
 import { addPartner, setPartnerCapital, setPartnerShare, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
@@ -31,6 +32,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
   const [error, setError] = useState('')
   const [dateError, setDateError] = useState('')
   // فیصدی نو برای اصلاح سهم شریک
+  const [partnerDate, setPartnerDate] = useState<number | null>()
   const [shareStr, setShareStr] = useState('')
 
   const partners = useLiveQuery(() => db.suppliers.filter((x) => !x.deleted && x.kind === 'partner').toArray(), [])
@@ -59,6 +61,9 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
 
   const start = yearStart ?? 0
   const sharePeriodStart = Math.max(start, closedThrough ?? 0)
+  const editingShare = action?.kind === 'share' ? partners?.find(p => p.id === action.id) : undefined
+  const earliestChange = Math.max(sharePeriodStart, editingShare?.profitShareStart ?? 0,
+    ...(editingShare?.shareHistory ?? []).map(change => change.from))
   // سندهای نوِ خانه/شخصی کل مبلغ را نگه می‌دارند، حتی اگر بخشی قرض باشد.
   // حرکت صندوقِ همان سند دوباره جمع نمی‌شود؛ سندهای قدیمی همچنان از حرکت صندوق خوانده می‌شوند.
   const legacyDraws = movements?.filter((m) =>
@@ -122,12 +127,23 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
         <div key={p.id} className="mb-2 rounded-xl bg-slate-50 p-3">
           <div className="flex items-center justify-between">
             <p className="font-bold text-slate-800">
-              {p.name} <span className="text-xs font-normal text-teal-700">({fmtNum(p.share ?? 0)}٪)</span>
+              {p.name} <span className="text-xs font-normal text-teal-700">({fmtShare(p.share ?? 0)})</span>
             </p>
             <p className="text-sm font-bold text-teal-700">سرمایه: {fmtMoney(p.capital ?? 0)}</p>
           </div>
           {p.profitShareStart !== undefined && (
             <p className="mt-1 text-xs text-slate-500">شروع سهم در مفاد و مصارف: {fmtDateShort(p.profitShareStart)}</p>
+          )}
+          {!!p.shareHistory?.length && (
+            <details className="mt-2 text-sm text-slate-700">
+              <summary className="cursor-pointer font-bold">تاریخچهٔ تغییر فیصدی</summary>
+              {p.shareHistory.map((change, i) => (
+                <p className="mt-1" key={i}>
+                  {fmtDateShort(change.from)}، از {fmtShare(change.previous)} به {fmtShare(change.share)}
+                  <span className="block text-xs text-slate-500">ثبت در {fmtDate(change.recordedAt)}</span>
+                </p>
+              ))}
+            </details>
           )}
           <p className="mt-1 text-xs text-slate-500">برداشت/مصرف امسال: {fmtMoney(wSince(p.name))}</p>
           <div className="mt-2 flex gap-4">
@@ -155,10 +171,10 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
               className="text-xs font-bold text-slate-600"
               onClick={() => {
                 setAction({ kind: 'share', id: p.id!, name: p.name })
-                setShareStr(String(p.share ?? 0)); setError('')
+                setPartnerDate(undefined); setShareStr(String(p.share ?? 0)); setError('')
               }}
             >
-              ✏️ اصلاح فیصدی سهم ({fmtNum(p.share ?? 0)}٪)
+              ✏️ اصلاح فیصدی سهم ({fmtShare(p.share ?? 0)})
             </button>
           </div>
         </div>
@@ -199,10 +215,10 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
         </div>
       )}
       {(partners?.length ?? 0) > 0 && !partners?.some(p => p.profitShareStart !== undefined) && shareSum !== 100 && (
-        <p className="mb-2 text-xs font-bold text-red-600">⚠️ مجموع فیصدی‌ها {fmtNum(shareSum)}٪ است — باید ۱۰۰٪ شود.</p>
+        <p className="mb-2 text-xs font-bold text-red-600">⚠️ مجموع فیصدی‌ها {fmtShare(shareSum)} است — باید ۱۰۰٪ شود.</p>
       )}
       <div className="flex gap-2">
-        <button onClick={() => { setShowAdd(true); setName(''); setShare(''); setCapitalStr('') }} className="flex-1 rounded-xl border border-dashed border-teal-600 py-2 text-sm font-bold text-teal-700">
+        <button onClick={() => { setShowAdd(true); setPartnerDate(undefined); setError(''); setCashNow(false); setName(''); setShare(''); setCapitalStr('') }} className="flex-1 rounded-xl border border-dashed border-teal-600 py-2 text-sm font-bold text-teal-700">
           ＋ شریک جدید (در میان سال)
         </button>
         {(partners?.length ?? 0) > 0 && (
@@ -236,9 +252,11 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
             <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label="فیصدی سهم از مفاد *">
-            <input className={inputCls} inputMode="numeric" value={share} onChange={(e) => setShare(e.target.value)} placeholder="مثلاً ۴۰" />
+            <input className={inputCls} inputMode="decimal" value={share} onChange={(e) => setShare(e.target.value)} placeholder="مثلاً ۴۰" />
           </Field>
-          <Field label="سرمایهٔ اول سال *">
+          <PartnershipDateField date={partnerDate} onDateChange={setPartnerDate} earliest={sharePeriodStart} />
+          <p className="mb-3 text-xs text-slate-600">مفاد و مصارف از روز انتخاب‌شده حساب می‌شود. ورود پول نقد به تاریخ امروز ثبت می‌شود.</p>
+          <Field label="سرمایهٔ آغاز شراکت *">
             <input className={inputCls} inputMode="numeric" value={capitalStr} onChange={(e) => setCapitalStr(e.target.value)} />
           </Field>
           <button className="mb-2 text-xs font-bold text-teal-700" onClick={() => setCapitalStr(String(suggested))}>
@@ -255,23 +273,25 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
             <input type="checkbox" className="h-4 w-4" checked={cashNow} onChange={(e) => setCashNow(e.target.checked)} />
             این سرمایه نقد است و حالا وارد صندوق شود (برای شریک نقدی)
           </label>
-          <p className="mb-3 text-xs text-slate-400">این عدد قید می‌شود و با خرید و فروش تغییر نمی‌کند. برای <b>شروع سال</b> از «تنظیمات ← شروع سال مالی» استفاده کنید — آنجا سرمایهٔ شما خودکار حساب می‌شود تا مفاد روز اول صفر بماند. این فورم برای شریکی است که <b>در میان سال</b> با پول نو می‌آید.</p>
+          <p className="mb-3 text-xs text-slate-500">اگر پول قبلاً در دارایی دکان حساب شده، گزینهٔ ورود نقد را خالی بگذارید تا پول دوباره جمع نشود.</p>
           <PrimaryBtn
             disabled={
+              partnerDate === null ||
               !name.trim() ||
-              parseNum(share) <= 0 ||
+              parseNum(share) <= 0 || parseNum(share) >= 100 ||
               parseNum(capitalStr) <= 0 ||
               (parseNum(capitalStr) > remainingCapital + 0.5 && !cashNow)
             }
             onClick={async () => {
               try {
+                if (partnerDate === null) return
                 await addPartner({
+                  profitShareStart: partnerDate ?? Date.now(),
                   name,
                   capital: parseNum(capitalStr),
                   share: parseNum(share),
                   bringsCash: cashNow
                 })
-                if (!start) await db.settings.put({ key: 'partnershipStart', value: Date.now() })
                 setCashNow(false)
                 setShowAdd(false)
                 setError('')
@@ -288,18 +308,20 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
       {action && action.kind === 'share' && (
         <Modal title={`اصلاح فیصدی سهم — ${action.name}`} onClose={() => setAction(null)}>
           <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-            سهم فیصدی فقط تقسیم مفاد سال را تعیین می‌کند — به سرمایه، صندوق و گدام هیچ اثری ندارد.
-            مجموع فیصدی شرکا باید زیر ۱۰۰٪ بماند تا سهم شما باقی بماند.
+            فیصدی نو از ابتدای روز انتخاب‌شده برای مفاد و زیان حساب می‌شود. سهم روزهای پیش، سرمایه، صندوق و گدام تغییر نمی‌کند.
           </p>
+          <PartnershipDateField label="شروع فیصدی نو" date={partnerDate} onDateChange={setPartnerDate} earliest={earliestChange} />
+          {earliestChange > 0 && <p className="mb-2 text-xs text-slate-600">اولین تاریخ مجاز {fmtDateShort(earliestChange)} است.</p>}
           <Field label="فیصدی نو *">
-            <input className={inputCls} inputMode="numeric" value={shareStr} onChange={(e) => setShareStr(e.target.value)} />
+            <input className={inputCls} inputMode="decimal" value={shareStr} onChange={(e) => setShareStr(e.target.value)} />
           </Field>
           {error && <p className="mb-2 text-sm font-bold text-red-600">{error}</p>}
           <PrimaryBtn
-            disabled={parseNum(shareStr) <= 0 || parseNum(shareStr) >= 100}
+            disabled={partnerDate === null || parseNum(shareStr) <= 0 || parseNum(shareStr) >= 100}
             onClick={async () => {
               try {
-                await setPartnerShare(action.id, parseNum(shareStr))
+                if (partnerDate === null) return
+                await setPartnerShare(action.id, parseNum(shareStr), partnerDate)
                 setAction(null)
               } catch (e) {
                 setError(e instanceof Error ? e.message : String(e))
@@ -460,6 +482,9 @@ function SettleModal({
       {partners.some(p => p.profitShareStart !== undefined) && (
         <p className="mb-2 text-xs text-slate-600">سهم تاریخ‌دار از مفاد و مصارف ثبت‌شدهٔ دورهٔ خودش محاسبه می‌شود. باقی‌مانده طبق نسبت سهم‌های قبلی تقسیم می‌شود.</p>
       )}
+      {partners.some(p => p.shareHistory?.length) && (
+        <p className="mb-2 text-xs text-slate-600">کنار نام هر شریک فیصدی فعلی آمده است. سهم هر دوره با فیصدی همان دوره حساب شده است.</p>
+      )}
       {shares === undefined && <p role="status">در حال محاسبهٔ سهم‌ها…</p>}
       {shares && partners.map((p, index) => {
         const profitShare = shares[index]
@@ -468,7 +493,7 @@ function SettleModal({
           <div key={p.id} className="mb-2 rounded-xl bg-slate-50 p-3 text-sm">
             <div className="flex justify-between font-bold text-slate-800">
               <span>
-                {p.name} ({fmtNum(p.share ?? 0)}٪)
+                {p.name} ({fmtShare(p.share ?? 0)})
               </span>
               <span className={pay >= 0 ? 'text-teal-700' : 'text-red-600'}>قابل پرداخت: {fmtMoney(pay)}</span>
             </div>

@@ -5,7 +5,8 @@ import { validateDirectBackup } from './directTradeBackup'
 import { validateCustomerGoodsReceiptBackup, validateCustomerGoodsReceiptConflictEvidence } from './customerGoodsReceiptBackup'
 import { calculateShipping, type ShippingAmounts } from './shipping'
 import { checkPurchaseReturn, checkReturn, priorReturnsOf, priorSupplierReturnsOf } from './returns'
-import { fmtMoney, startOfDay } from './format'
+import { fmtMoney } from './format'
+import { checkShareRoom, effectiveShareDate } from './shareSchedule'
 import { afn, boxOf, postCashMovement as movement, SHOP_BOX } from './financialPosting'
 import { db, makeSku, newUuid, SYNC_TABLES, landingUnpaidOf, landingSarrafOwed, saleCashPaid, saleCreditAmount, DEFAULT_EXPENSE_CATEGORIES, type Customer, type Variant, type Sale, type SaleLine, type HistoricalGoodsLine, type Purchase, type PurchaseLine, type Payment, type Expense, type Adjustment, type ReturnDoc, type CashMovement, type Supplier, type LenderAction } from '../db'
 
@@ -1712,9 +1713,9 @@ export async function addCapital(partnerId: number, partnerName: string, amount:
 }
 
 /** ورود نقدِ سرمایهٔ ثبت‌شده به صندوق — عدد سرمایه را تغییر نمی‌دهد (هنگام ثبت شریک) */
-export async function recordCapitalCash(partnerName: string, amount: number): Promise<void> {
+export async function recordCapitalCash(partnerName: string, amount: number, note = 'سرمایهٔ اول سال'): Promise<void> {
   if (amount <= 0) return
-  await movement({ date: Date.now(), type: 'capitalIn', amount, partnerName, note: 'سرمایهٔ اول سال' })
+  await movement({ date: Date.now(), type: 'capitalIn', amount, partnerName, note })
 }
 
 export async function addLender(fields: { name: string; phone?: string; note?: string }): Promise<number> {
@@ -1999,21 +2000,12 @@ export async function convertLoanToCapital(lenderId: number, share: number, effe
   if (!Number.isFinite(share) || share <= 0 || share >= 100) throw new Error('فیصدی سهم باید بیشتر از صفر و کمتر از ۱۰۰ باشد')
   return db.transaction('rw', db.payments, db.suppliers, db.settings, async () => {
     const now = Date.now()
-    const profitShareStart = startOfDay(effectiveDate)
-    if (!Number.isFinite(profitShareStart) || profitShareStart <= 0 || profitShareStart > startOfDay(now))
-      throw new Error('تاریخ شروع سهم باید معتبر و تا امروز باشد')
-    const [year, closed, datedPartners, l] = await Promise.all([
-      db.settings.get('partnershipStart'),
-      db.settings.get('partnershipClosedThrough'),
+    const { from: profitShareStart, yearStart } = await effectiveShareDate(effectiveDate, now)
+    const [datedPartners, l] = await Promise.all([
       db.suppliers.filter(p => !p.deleted && p.kind === 'partner' && p.profitShareStart !== undefined).toArray(),
       db.suppliers.get(lenderId)
     ])
-    const yearStart = Number(year?.value ?? 0)
-    const closedThrough = Number(closed?.value ?? 0)
-    if (profitShareStart < startOfDay(Math.max(yearStart, closedThrough)))
-      throw new Error('تاریخ شروع سهم باید در سال باز شراکت باشد')
-    if (datedPartners.reduce((sum, p) => sum + (p.share ?? 0), share) >= 100)
-      throw new Error('مجموع سهم‌های تاریخ‌دار باید کمتر از ۱۰۰٪ باشد')
+    checkShareRoom(datedPartners, share, profitShareStart)
     if (!l || l.deleted || l.kind !== 'lender') throw new Error('قرض‌دهنده یافت نشد')
     const owed = afn(l.balance)
     if (owed <= 0) throw new Error('قرضی برای تبدیل وجود ندارد')
@@ -2037,7 +2029,7 @@ export async function convertLoanToCapital(lenderId: number, share: number, effe
     })
     // سال شراکتِ جاری ادامه دارد: شروعِ نو برداشت‌های تا امروز را از مفاد سال می‌انداخت و زیان ساختگی می‌ساخت
     // سرمایهٔ نو و دارایی به یک اندازه زیاد می‌شوند؛ شروع سال باز حفظ می‌شود.
-    if (!yearStart) await db.settings.put({ key: 'partnershipStart', value: Math.max(profitShareStart, closedThrough) })
+    if (!yearStart) await db.settings.put({ key: 'partnershipStart', value: profitShareStart })
     return owed
   })
 }

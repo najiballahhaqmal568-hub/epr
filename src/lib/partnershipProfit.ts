@@ -2,6 +2,7 @@ import { db, type Supplier } from '../db'
 import { loadCustomerGoodsReceipt } from './customerGoodsReceiptState'
 import { loadDirectTrade } from './directTradeState'
 import { addCalendarDays, startOfDay } from './format'
+import { shareAt, shareBoundaries } from './shareSchedule'
 import { allocate, afn } from './ops'
 import { profitSummary, type ProfitInput } from './profit'
 
@@ -46,8 +47,7 @@ export async function previewPartnershipProfit(date: number, now = Date.now()) {
 export async function partnershipProfitShares(
   partners: Supplier[], yearProfit: number, from: number, until = Date.now() + 1
 ): Promise<number[]> {
-  const dates = partners.flatMap(p => p.profitShareStart === undefined ? [] : [Math.max(from, p.profitShareStart)])
-  if (dates.length === 0) {
+  if (!partners.some(p => p.profitShareStart !== undefined || p.shareHistory?.some(change => change.from > from))) {
     const weights = partners.map(p => p.share ?? 0)
     return split(yearProfit, weights)
   }
@@ -88,10 +88,9 @@ function profitForPeriod(records: ProfitInput, from: number, until: number) {
 }
 
 function tradingShares(partners: Supplier[], records: ProfitInput, from: number, until: number, legacyStart: number) {
-  const legacyWeights = partners.map(p => p.profitShareStart === undefined ? p.share ?? 0 : 0)
-  const dates = partners.map(p => p.profitShareStart ?? legacyStart)
+  const legacyAt = (date: number) => partners.map(p => p.profitShareStart === undefined ? shareAt(p, date) : 0)
+  const dates = [legacyStart, ...shareBoundaries(partners)]
   const boundaries = [...new Set([from, ...dates.filter(date => date > from && date < until), until])].sort((a, b) => a - b)
-  const legacyTotal = legacyWeights.reduce((sum, share) => sum + share, 0)
   const shares = partners.map(() => 0)
   let tradingProfit = 0
   for (let i = 0; i < boundaries.length - 1; i++) {
@@ -100,13 +99,15 @@ function tradingShares(partners: Supplier[], records: ProfitInput, from: number,
     const { netProfit } = profitForPeriod(records, start, end)
     const net = afn(netProfit)
     tradingProfit += net
-    const datedWeights = partners.map(p => p.profitShareStart !== undefined && p.profitShareStart <= start ? p.share ?? 0 : 0)
+    const datedWeights = partners.map(p => p.profitShareStart !== undefined ? shareAt(p, start) : 0)
+    const legacyWeights = legacyAt(start)
+    const legacyTotal = legacyWeights.reduce((sum, share) => sum + share, 0)
     const available = Math.max(0, 100 - datedWeights.reduce((sum, share) => sum + share, 0))
     const scale = start < legacyStart ? 0 : legacyTotal > available ? available / legacyTotal : 1
     const parts = split(net, datedWeights.map((weight, index) => weight + legacyWeights[index] * scale))
     parts.forEach((part, index) => { shares[index] += part })
   }
-  return { shares, tradingProfit, legacyWeights }
+  return { shares, tradingProfit, legacyWeights: legacyAt(until - 1) }
 }
 
 function split(profit: number, weights: number[]): number[] {

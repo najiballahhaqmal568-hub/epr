@@ -2,10 +2,8 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import type { Supplier } from '../../db'
-import { fmtDateShort, fmtMoney } from '../../lib/format'
+import { fmtDateShort, fmtMoney, fmtShare } from '../../lib/format'
 import { partnerTradingSummaries } from '../../lib/partnershipProfit'
-
-const percentFormat = new Intl.NumberFormat('fa-AF', { style: 'percent', maximumFractionDigits: 2 })
 
 export default function PartnerProfitDetails({ partners, canAct }: { partners: Supplier[]; canAct: boolean }) {
   const [open, setOpen] = useState(true)
@@ -22,8 +20,13 @@ export default function PartnerProfitDetails({ partners, canAct }: { partners: S
             {rows?.map(({ partner, start, summary, share }) => (
               <article key={partner.id} aria-label={partner.name} className="rounded-2xl bg-white/10 px-3.5 py-3">
                 <h2 className="break-words text-sm font-bold text-white">
-                  {partner.name} <span className="text-[#F3C46B]">· {percentFormat.format((partner.share ?? 0) / 100)}</span>
+                  {partner.name} <span className="text-[#F3C46B]">· {fmtShare(partner.share ?? 0)}</span>
                 </h2>
+                {!!partner.shareHistory?.length && (
+                  <p className="mt-1 text-xs text-[#DCE3F3]">
+                    فیصدی فعلی از {fmtDateShort(partner.shareHistory[partner.shareHistory.length - 1].from)} است. سهم هر دوره با فیصدی همان دوره حساب شده است.
+                  </p>
+                )}
                 {summary && start !== undefined && share !== undefined ? (
                   <>
                     <p className="mt-1 text-xs text-[#DCE3F3]">
