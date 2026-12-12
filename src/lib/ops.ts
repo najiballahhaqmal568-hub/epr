@@ -6,7 +6,7 @@ import { validateCustomerGoodsReceiptBackup, validateCustomerGoodsReceiptConflic
 import { calculateShipping, type ShippingAmounts } from './shipping'
 import { checkPurchaseReturn, checkReturn, priorReturnsOf, priorSupplierReturnsOf } from './returns'
 import { fmtMoney } from './format'
-import { checkShareRoom, effectiveShareDate } from './shareSchedule'
+import { checkShareRoom, effectiveShareDate, shareAt } from './shareSchedule'
 import { afn, boxOf, postCashMovement as movement, SHOP_BOX } from './financialPosting'
 import { db, makeSku, newUuid, SYNC_TABLES, landingUnpaidOf, landingSarrafOwed, saleCashPaid, saleCreditAmount, DEFAULT_EXPENSE_CATEGORIES, type Customer, type Variant, type Sale, type SaleLine, type HistoricalGoodsLine, type Purchase, type PurchaseLine, type Payment, type Expense, type Adjustment, type ReturnDoc, type CashMovement, type Supplier, type LenderAction } from '../db'
 
@@ -2211,9 +2211,7 @@ export const expenseCreditAmount = (expense: Expense): number => afn(expense.cre
 
 /** سهمی که در تاریخ مصرف به شرکای ثبت‌شده اختصاص نیافته، سهم مالک است. */
 export function hasUnlistedOwnerShare(partners: Supplier[], date: number): boolean {
-  const assignedShare = partners
-    .filter((partner) => partner.profitShareStart === undefined || partner.profitShareStart <= date)
-    .reduce((sum, partner) => sum + (partner.share ?? 0), 0)
+  const assignedShare = partners.reduce((sum, partner) => sum + shareAt(partner, date), 0)
   return assignedShare < 100 - 1e-9
 }
 

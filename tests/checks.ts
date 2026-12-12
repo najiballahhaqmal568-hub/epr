@@ -2775,6 +2775,20 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
     }
   },
   {
+    name: 'سهم مالک در مصرف شخصی بر اساس فیصدی روز مصرف تعیین می‌شود',
+    run: async () => {
+      const id = await db.suppliers.add({ name: 'شریک', kind: 'partner', balance: 0, share: 100 })
+      await seedCash(500)
+      const today = startOfDay()
+      await setPartnerShare(id, 80, today)
+      const expense = { type: 'personal' as const, categoryName: 'شخصی', amount: 100 }
+      await throws('روز پیش سهم آزاد نداشت', () => addExpense({ ...expense, date: today - 1 }, null))
+      await addExpense({ ...expense, date: today }, null)
+      eq('فقط مصرف امروز ثبت شد', await db.expenses.count(), 1)
+      eq('فقط یک بار از صندوق کم شد', await cashBalance(), 400)
+    }
+  },
+  {
     name: 'سهم مالک و شریک هر دو در فرم مصرف خانه و شخصی قابل انتخاب‌اند',
     run: async () => {
       const catId = await db.expenseCategories.add({ name: 'کتگوری آزمایشی' })
