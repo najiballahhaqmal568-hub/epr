@@ -1,9 +1,19 @@
 import { db, type Supplier } from '../db'
 import { startOfDay } from './format'
 
+// برداشت‌ها و مصارف شخصی با نام شریک به دفتر پیوند می‌خورند.
+export function checkPartnerName(partners: Supplier[], name: string) {
+  if (partners.some(p => p.name.trim() === name.trim()))
+    throw new Error('شریکی با همین نام ثبت است. برای سرمایهٔ تازه از «افزودن سرمایه» استفاده کنید یا نام کامل را بنویسید.')
+}
+
+export function participatesOn(p: Supplier, date: number): boolean {
+  return p.profitShareStart === undefined || p.profitShareStart <= date
+}
+
 /** تغییرها به ترتیب تاریخ اجرا ثبت می‌شوند. اصلاح همان روز هم رد قبلی را نگه می‌دارد. */
 export function shareAt(partner: Supplier, date: number): number {
-  if (partner.profitShareStart !== undefined && date < partner.profitShareStart) return 0
+  if (!participatesOn(partner, date)) return 0
   return partner.shareHistory?.find(change => change.from > date)?.previous ?? partner.share ?? 0
 }
 

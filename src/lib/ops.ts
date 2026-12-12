@@ -6,7 +6,7 @@ import { validateCustomerGoodsReceiptBackup, validateCustomerGoodsReceiptConflic
 import { calculateShipping, type ShippingAmounts } from './shipping'
 import { checkPurchaseReturn, checkReturn, priorReturnsOf, priorSupplierReturnsOf } from './returns'
 import { fmtMoney } from './format'
-import { checkShareRoom, effectiveShareDate, shareAt } from './shareSchedule'
+import { checkPartnerName, checkShareRoom, effectiveShareDate, participatesOn, shareAt } from './shareSchedule'
 import { afn, boxOf, postCashMovement as movement, SHOP_BOX } from './financialPosting'
 import { db, makeSku, newUuid, SYNC_TABLES, landingUnpaidOf, landingSarrafOwed, saleCashPaid, saleCreditAmount, DEFAULT_EXPENSE_CATEGORIES, type Customer, type Variant, type Sale, type SaleLine, type HistoricalGoodsLine, type Purchase, type PurchaseLine, type Payment, type Expense, type Adjustment, type ReturnDoc, type CashMovement, type Supplier, type LenderAction } from '../db'
 
@@ -183,8 +183,10 @@ async function documentBox(docBox: string | undefined, refId: number | undefined
 /** ثبت فروش: کاهش گدام + قرض مشتری + ورود نقد به صندوق در یک تراکنش */
 export async function addSale(sale: Sale): Promise<number> {
   assertOrdinarySale(sale)
+  if (!sale.lines.length) throw new Error('حداقل یک جنس اضافه کنید')
   sale.total = afn(sale.total)
   sale.paid = afn(sale.paid)
+  if (![sale.total, sale.paid, saleCashPaid(sale)].every(Number.isSafeInteger)) throw new Error('مبلغ فروش درست نیست')
   // پول اضافه (بازگشت به مشتری) در صندوق نمی‌ماند؛ اگر ثبت شود، صندوق بیشتر از پول واقعی نشان می‌دهد.
   if (saleCashPaid(sale) > sale.total) throw new Error('پول دریافتی از مجموع فروش بیشتر است؛ باقی را به مشتری پس بدهید — فقط مجموع در صندوق ثبت می‌شود.')
   if (sale.discount !== undefined) sale.discount = afn(sale.discount)
@@ -214,7 +216,10 @@ export async function addSale(sale: Sale): Promise<number> {
       line.unitCost = v.purchasePrice
     }
     // گدام و قرض مشتری از همان قاعدهٔ مشترک (effects.ts) کم و زیاد می‌شود، نه دستی
-    await applyDocument('sales', sale, 1, { noNegativeStock: 'موجودی کافی نیست' })
+    await applyDocument('sales', sale, 1, {
+      missing: 'جنس یا حساب مشتری یافت نشد؛ فهرست را دوباره بررسی کنید', rejectDeleted: true,
+      noNegativeStock: 'موجودی کافی نیست', wholeNumbers: 'مبلغ یا تعداد فروش درست نیست'
+    })
     if (remainder > 0 && sale.promiseDate && sale.customerId) {
       await db.customers.update(sale.customerId, { promiseDate: sale.promiseDate })
     }
@@ -323,6 +328,8 @@ export async function addPurchase(purchase: Purchase): Promise<number> {
   purchase.total = afn(purchase.total)
   purchase.paid = afn(purchase.paid)
   if (purchase.sarrafAmount !== undefined) purchase.sarrafAmount = afn(purchase.sarrafAmount)
+  if (!purchase.lines.length) throw new Error('حداقل یک جنس اضافه کنید')
+  if (![purchase.total, purchase.paid, purchase.sarrafAmount ?? 0].every(Number.isSafeInteger)) throw new Error('مبلغ خرید درست نیست')
   // همان قاعدهٔ اصلاح خرید: پرداخت و حواله با هم از مجموع بیشتر نمی‌شود. اضافه در هیچ حسابی
   // نمی‌نشست — صندوق کم می‌شد و طلب ما از تأمین‌کننده ثبت نمی‌شد.
   if (purchase.paid < 0 || (purchase.sarrafAmount ?? 0) < 0) throw new Error('پرداخت و حواله منفی نمی‌شود')
@@ -337,9 +344,12 @@ export async function addPurchase(purchase: Purchase): Promise<number> {
     // «رسیده» فقط با receivePurchase ساخته می‌شود، نه در لحظهٔ ثبت خرید.
     // اگر اینجا اجازه داده شود، موجودی‌اش نه از سند خرید می‌آید و نه از سند رسید.
     if (purchase.received === true) throw new Error('خرید نو نمی‌تواند «رسیده» ثبت شود')
+    const supplier = await db.suppliers.get(purchase.supplierId)
+    if (!supplier || supplier.deleted || supplier.kind === 'partner' || supplier.kind === 'sarraf')
+      throw new Error('تأمین‌کنندهٔ فعال را انتخاب کنید')
     for (const line of purchase.lines) {
       const v = await db.variants.get(line.variantId)
-      if (!v) throw new Error('جنس یافت نشد')
+      if (!v || v.deleted) throw new Error('جنس یافت نشد')
       // جنس «در راه» تا وقت رسیدن به گدام اضافه نمی‌شود — همان قاعدهٔ lib/effects.ts
       if (purchase.received === undefined) {
         await db.variants.update(line.variantId, {
@@ -353,12 +363,13 @@ export async function addPurchase(purchase: Purchase): Promise<number> {
     const hawala = purchase.sarrafAmount ?? 0
     const remainder = purchase.total - purchase.paid - hawala
     if (remainder > 0) {
-      const s = await db.suppliers.get(purchase.supplierId)
-      if (s) await db.suppliers.update(purchase.supplierId, { balance: s.balance + remainder })
+      await db.suppliers.update(purchase.supplierId, { balance: supplier.balance + remainder })
     }
-    if (hawala > 0 && purchase.sarrafId) {
+    if (hawala > 0) {
+      if (!purchase.sarrafId) throw new Error('صراف را انتخاب کنید')
       const sf = await db.suppliers.get(purchase.sarrafId)
-      if (sf) await db.suppliers.update(purchase.sarrafId, { balance: sf.balance + hawala })
+      if (!sf || sf.deleted || sf.kind !== 'sarraf') throw new Error('صراف فعال یافت نشد')
+      await db.suppliers.update(purchase.sarrafId, { balance: sf.balance + hawala })
     }
     const id = (await db.purchases.add(purchase)) as number
     await movement({ date: purchase.date, type: 'purchase', refId: id, amount: -purchase.paid, note: purchase.supplierName })
@@ -539,13 +550,12 @@ export async function receivePurchase(purchaseId: number): Promise<void> {
     assertOrdinaryPurchase(p)
     for (const line of p.lines) {
       const v = await db.variants.get(line.variantId)
-      if (v) {
-        await db.variants.update(line.variantId, {
-          stockQty: v.stockQty + line.qty,
-          purchasePrice: weightedCost(v.stockQty, v.purchasePrice, line.qty, landedUnitCost(p, line.unitCost)),
-          lastPurchaseAt: Math.max(v.lastPurchaseAt ?? 0, Date.now())
-        })
-      }
+      if (!v || v.deleted) throw new Error('سایز این خرید یافت نشد؛ پیش از ثبت رسید، خرید را بررسی کنید')
+      await db.variants.update(line.variantId, {
+        stockQty: v.stockQty + line.qty,
+        purchasePrice: weightedCost(v.stockQty, v.purchasePrice, line.qty, landedUnitCost(p, line.unitCost)),
+        lastPurchaseAt: Math.max(v.lastPurchaseAt ?? 0, Date.now())
+      })
       await db.adjustments.add({
         refId: purchaseId,
         date: Date.now(),
@@ -2001,12 +2011,13 @@ export async function convertLoanToCapital(lenderId: number, share: number, effe
   return db.transaction('rw', db.payments, db.suppliers, db.settings, async () => {
     const now = Date.now()
     const { from: profitShareStart, yearStart } = await effectiveShareDate(effectiveDate, now)
-    const [datedPartners, l] = await Promise.all([
-      db.suppliers.filter(p => !p.deleted && p.kind === 'partner' && p.profitShareStart !== undefined).toArray(),
+    const [partners, l] = await Promise.all([
+      db.suppliers.filter(p => !p.deleted && p.kind === 'partner').toArray(),
       db.suppliers.get(lenderId)
     ])
-    checkShareRoom(datedPartners, share, profitShareStart)
     if (!l || l.deleted || l.kind !== 'lender') throw new Error('قرض‌دهنده یافت نشد')
+    checkPartnerName(partners, l.name)
+    checkShareRoom(partners.filter(p => p.profitShareStart !== undefined), share, profitShareStart)
     const owed = afn(l.balance)
     if (owed <= 0) throw new Error('قرضی برای تبدیل وجود ندارد')
     // سند صفر شدن قرض — بدون حرکت صندوق
@@ -2035,9 +2046,14 @@ export async function convertLoanToCapital(lenderId: number, share: number, effe
 }
 
 /** برداشت/مصرف شخصی شریک از صندوق — با جزئیات؛ در مفاد تجارت حساب نمی‌شود و آخر سال از سهمش کم می‌شود */
-export async function addPartnerWithdrawal(partnerName: string, amount: number, note?: string): Promise<void> {
+export async function addPartnerWithdrawal(partnerName: string, amount: number, note?: string, date = Date.now()): Promise<void> {
   if (amount <= 0) return
-  await movement({ date: Date.now(), type: 'withdrawal', amount: -amount, partnerName, note: note?.trim() || `برداشت ${partnerName}` })
+  await db.transaction('rw', db.suppliers, db.cashMovements, async () => {
+    const partners = await db.suppliers.filter(p => !p.deleted && p.kind === 'partner').toArray()
+    if (partners.length && !partners.some(p => p.name === partnerName && participatesOn(p, date)))
+      throw new Error('این شریک در تاریخ برداشت فعال نیست')
+    await movement({ date, type: 'withdrawal', amount: -amount, partnerName, note: note?.trim() || `برداشت ${partnerName}` })
+  })
 }
 
 export interface LenderPaymentCorrectionInput {
@@ -2239,6 +2255,7 @@ export async function addExpense(expense: Expense, partnerName?: string | null):
       } else if (activePartners.length > 0) {
         const partner = activePartners.find((x) => x.name === expense.partnerName)
         if (!partner) throw new Error('انتخاب کنید این مصرف از سهم کدام شریک کم شود')
+        if (!participatesOn(partner, expense.date)) throw new Error('این مصرف پیش از آغاز شراکت است')
         expense.partnerName = partner.name
       }
     }
@@ -2504,6 +2521,11 @@ async function expenseReplacement(current: Expense, input: ExpenseCorrectionInpu
   if (!input.reason.trim()) throw new Error('دلیل اصلاح را بنویسید')
   const creditAmount = amount - cashPaid
 
+  if (current.partnerName && current.drawAmount !== undefined && current.date !== input.date) {
+    const partner = await db.suppliers.filter(p => !p.deleted && p.kind === 'partner' && p.name === current.partnerName).first()
+    if (partner && !participatesOn(partner, input.date)) throw new Error('این مصرف پیش از آغاز شراکت است')
+  }
+
   const replacement: Expense = {
     date: input.date,
     categoryId: current.categoryId,
@@ -2662,12 +2684,23 @@ export async function addAdjustment(adj: Adjustment): Promise<number> {
   if (!Number.isInteger(adj.qtyChange)) throw new Error('تعداد جوړه باید عدد صحیح باشد')
   return db.transaction('rw', db.adjustments, db.variants, async () => {
     const v = await db.variants.get(adj.variantId)
-    if (!v) throw new Error('جنس یافت نشد')
+    if (!v || v.deleted) throw new Error('جنس یافت نشد')
     const newQty = v.stockQty + adj.qtyChange
     if (newQty < 0) throw new Error('موجودی کافی نیست')
     await db.variants.update(adj.variantId, { stockQty: newQty })
     return (await db.adjustments.add(adj)) as number
   })
+}
+
+function validateReturn(ret: ReturnDoc, kind: ReturnDoc['kind']) {
+  if (ret.kind !== kind || !ret.lines.length) throw new Error('سند مرجوعی درست نیست')
+  ret.amount = afn(ret.amount)
+  if (!Number.isSafeInteger(ret.amount) || ret.amount < 0) throw new Error('مبلغ مرجوعی درست نیست')
+  for (const line of ret.lines) {
+    if (!Number.isSafeInteger(line.qty) || line.qty <= 0) throw new Error('تعداد برگشتی باید عدد صحیح و بیشتر از صفر باشد')
+    line.unitPrice = afn(line.unitPrice)
+    if (!Number.isSafeInteger(line.unitPrice) || line.unitPrice < 0) throw new Error('قیمت مرجوعی درست نیست')
+  }
 }
 
 /** مرجوعی مشتری: برگشت به گدام یا داغمه + تصفیه (نقد/کاهش قرض) */
@@ -2676,41 +2709,40 @@ export async function addAdjustment(adj: Adjustment): Promise<number> {
  *   و صندوق فقط تفاوت را می‌بیند). پس «بازپرداخت نقدی»اش پولِ بیرون‌رفته نیست و سقفِ نقدِ رسیده اینجا نمی‌آید.
  */
 export async function addCustomerReturn(ret: ReturnDoc, opts: { exchange?: boolean } = {}): Promise<number> {
-  ret.amount = afn(ret.amount)
-  ret.lines.forEach((l) => (l.unitPrice = afn(l.unitPrice)))
+  validateReturn(ret, 'customer')
   return db.transaction('rw', [db.returns, db.sales, db.variants, db.customers, db.adjustments, db.cashMovements], async () => {
     if (ret.refId !== undefined) {
       const sale = await db.sales.get(ret.refId)
-      if (sale) {
-        assertOrdinarySale(sale)
-        if (sale.deleted) throw new Error('این فروش حذف شده است؛ مرجوعی از آن ثبت نمی‌شود')
-        // همان قاعدهٔ صفحه‌ها: بیشتر از فروخته برنمی‌گردد و بیشتر از پولِ داده‌شده پس داده نمی‌شود
-        const prior = priorReturnsOf(sale, await db.returns.filter((r) => r.refId === sale.id).toArray())
-        const checked = checkReturn(sale, prior, ret.lines)
-        if (typeof checked === 'string') throw new Error(checked)
-        if (ret.amount < 0) throw new Error('پول مرجوعی منفی نمی‌شود')
-        if (ret.amount > checked.refund.amount) {
-          throw new Error(`پول مرجوعی از پولی که مشتری برای این جوړه‌ها داده بیشتر است — حداکثر ${fmtMoney(checked.refund.amount)} (قیمت منهای سهم تخفیف فاکتور).`)
-        }
-        // نقد فقط تا اندازهٔ پولی که واقعاً آمده و هنوز پس داده نشده؛ باقی از قرض مشتری کم می‌شود.
-        // وگرنه فروش قرضی بدون هیچ نقدی، با «بازپرداخت نقدی» از صندوق پول می‌برد و قرض هم می‌ماند.
-        if (!opts.exchange && ret.settlement === 'cashRefund' && ret.amount > 0) {
-          const refundedCash = prior.filter((r) => r.settlement === 'cashRefund').reduce((sum, r) => sum + r.amount, 0)
-          const room = Math.max(0, saleCashPaid(sale) - refundedCash)
-          if (ret.amount > room) {
-            throw new Error(`نقد بیشتر از پولی که مشتری واقعاً داده پس داده نمی‌شود — حداکثر ${fmtMoney(room)}. باقی را با «کم کردن از قرض» ثبت کنید.`)
-          }
-        }
-        // هرچه از قیمت جوړه‌ها پس داده نشد (سهم تخفیف و هرچه دکان نگه داشت) روی سند می‌ماند،
-        // تا مفاد مرجوعی همان پولی باشد که واقعاً برگشت
-        const kept = checked.refund.gross - ret.amount
-        if (kept > 0) ret.discount = kept
-        else delete ret.discount
+      if (!sale) throw new Error('فاکتور اصلی مرجوعی یافت نشد')
+      assertOrdinarySale(sale)
+      if (ret.settlement === 'reduceDebt' && sale.customerId !== ret.partyId)
+        throw new Error('مشتری مرجوعی با مشتری فاکتور یکی نیست')
+      if (sale.deleted) throw new Error('این فروش حذف شده است؛ مرجوعی از آن ثبت نمی‌شود')
+      // همان قاعدهٔ صفحه‌ها: بیشتر از فروخته برنمی‌گردد و بیشتر از پولِ داده‌شده پس داده نمی‌شود
+      const prior = priorReturnsOf(sale, await db.returns.filter((r) => r.refId === sale.id).toArray())
+      const checked = checkReturn(sale, prior, ret.lines)
+      if (typeof checked === 'string') throw new Error(checked)
+      if (ret.amount > checked.refund.amount) {
+        throw new Error(`پول مرجوعی از پولی که مشتری برای این جوړه‌ها داده بیشتر است — حداکثر ${fmtMoney(checked.refund.amount)} (قیمت منهای سهم تخفیف فاکتور).`)
       }
+      // نقد فقط تا اندازهٔ پولی که واقعاً آمده و هنوز پس داده نشده؛ باقی از قرض مشتری کم می‌شود.
+      // وگرنه فروش قرضی بدون هیچ نقدی، با «بازپرداخت نقدی» از صندوق پول می‌برد و قرض هم می‌ماند.
+      if (!opts.exchange && ret.settlement === 'cashRefund' && ret.amount > 0) {
+        const refundedCash = prior.filter((r) => r.settlement === 'cashRefund').reduce((sum, r) => sum + r.amount, 0)
+        const room = Math.max(0, saleCashPaid(sale) - refundedCash)
+        if (ret.amount > room) {
+          throw new Error(`نقد بیشتر از پولی که مشتری واقعاً داده پس داده نمی‌شود — حداکثر ${fmtMoney(room)}. باقی را با «کم کردن از قرض» ثبت کنید.`)
+        }
+      }
+      // هرچه از قیمت جوړه‌ها پس داده نشد (سهم تخفیف و هرچه دکان نگه داشت) روی سند می‌ماند،
+      // تا مفاد مرجوعی همان پولی باشد که واقعاً برگشت
+      const kept = checked.refund.gross - ret.amount
+      if (kept > 0) ret.discount = kept
+      else delete ret.discount
     }
     for (const line of ret.lines) {
       const v = await db.variants.get(line.variantId)
-      if (!v) throw new Error('جنس یافت نشد')
+      if (!v || v.deleted) throw new Error('جنس یافت نشد')
       if (line.unitCost === undefined) line.unitCost = v.purchasePrice
       if (line.restock) {
         await db.variants.update(line.variantId, { stockQty: v.stockQty + line.qty })
@@ -2729,9 +2761,10 @@ export async function addCustomerReturn(ret: ReturnDoc, opts: { exchange?: boole
     }
     if (ret.settlement === 'cashRefund' && ret.amount > 0) {
       await movement({ date: ret.date, type: 'refund', amount: -ret.amount, note: `مرجوعی: ${ret.partyName}` })
-    } else if (ret.settlement === 'reduceDebt' && ret.amount > 0 && ret.partyId) {
-      const c = await db.customers.get(ret.partyId)
-      if (c) await db.customers.update(ret.partyId, { balance: c.balance - ret.amount })
+    } else if (ret.settlement === 'reduceDebt' && ret.amount > 0) {
+      const c = ret.partyId ? await db.customers.get(ret.partyId) : undefined
+      if (!c || c.deleted) throw new Error('حساب مشتری برای کم کردن قرض یافت نشد')
+      await db.customers.update(c.id!, { balance: c.balance - ret.amount })
     }
     return (await db.returns.add(ret)) as number
   })
@@ -2872,38 +2905,32 @@ export async function addExchange(ret: ReturnDoc, sale: Sale): Promise<void> {
 
 /** مرجوعی به تأمین‌کننده: خروج از گدام + کاهش قرض ما */
 export async function addSupplierReturn(ret: ReturnDoc): Promise<number> {
-  ret.amount = afn(ret.amount)
-  ret.lines.forEach((l) => (l.unitPrice = afn(l.unitPrice)))
-  if (ret.lines.some((l) => !Number.isInteger(l.qty) || l.qty <= 0)) throw new Error('تعداد برگشتی باید عدد صحیح و بیشتر از صفر باشد')
-  if (ret.amount < 0) throw new Error('پول مرجوعی منفی نمی‌شود')
+  validateReturn(ret, 'supplier')
   return db.transaction('rw', [db.returns, db.purchases, db.variants, db.suppliers, db.cashMovements], async () => {
     if (ret.refId !== undefined) {
       const purchase = await db.purchases.get(ret.refId)
-      if (purchase) {
-        assertOrdinaryPurchase(purchase)
-        if (purchase.deleted) throw new Error('این خرید باطل شده است؛ مرجوعی از آن ثبت نمی‌شود')
-        // یک خرید دو بار برنمی‌گردد — ورنه قرض ما به تأمین‌کننده دو بار کم می‌شود
-        const prior = priorSupplierReturnsOf(purchase, await db.returns.filter((r) => r.refId === purchase.id).toArray())
-        const checked = checkPurchaseReturn(purchase, prior, ret.lines)
-        if (typeof checked === 'string') throw new Error(checked)
-        if (ret.amount > checked.value) throw new Error(`پول مرجوعی از قیمت همین جنس در فاکتور خرید بیشتر است — حداکثر ${fmtMoney(checked.value)}`)
-      }
+      if (!purchase) throw new Error('فاکتور اصلی مرجوعی یافت نشد')
+      assertOrdinaryPurchase(purchase)
+      if (purchase.supplierId !== ret.partyId) throw new Error('تأمین‌کنندهٔ مرجوعی با فاکتور یکی نیست')
+      if (purchase.deleted) throw new Error('این خرید باطل شده است؛ مرجوعی از آن ثبت نمی‌شود')
+      // یک خرید دو بار برنمی‌گردد — ورنه قرض ما به تأمین‌کننده دو بار کم می‌شود
+      const prior = priorSupplierReturnsOf(purchase, await db.returns.filter((r) => r.refId === purchase.id).toArray())
+      const checked = checkPurchaseReturn(purchase, prior, ret.lines)
+      if (typeof checked === 'string') throw new Error(checked)
+      if (ret.amount > checked.value) throw new Error(`پول مرجوعی از قیمت همین جنس در فاکتور خرید بیشتر است — حداکثر ${fmtMoney(checked.value)}`)
     }
     for (const line of ret.lines) {
       const v = await db.variants.get(line.variantId)
-      if (!v) throw new Error('جنس یافت نشد')
+      if (!v || v.deleted) throw new Error('جنس یافت نشد')
       if (v.stockQty < line.qty) throw new Error(`موجودی کافی نیست: ${line.productName} ${line.size}`)
       await db.variants.update(line.variantId, { stockQty: v.stockQty - line.qty })
     }
-    if (ret.amount > 0 && ret.partyId) {
-      const s = await db.suppliers.get(ret.partyId)
-      if (s) {
-        if (ret.settlement === 'reduceDebt') {
-          await db.suppliers.update(ret.partyId, { balance: s.balance - ret.amount })
-        } else if (ret.settlement === 'cashRefund') {
-          await movement({ date: ret.date, type: 'refund', amount: ret.amount, note: `مرجوعی به: ${ret.partyName}` })
-        }
-      }
+    const supplier = ret.partyId ? await db.suppliers.get(ret.partyId) : undefined
+    if (!supplier || supplier.deleted || supplier.kind === 'partner') throw new Error('حساب تأمین‌کننده یافت نشد')
+    if (ret.amount > 0 && ret.settlement === 'reduceDebt') {
+      await db.suppliers.update(supplier.id!, { balance: supplier.balance - ret.amount })
+    } else if (ret.amount > 0 && ret.settlement === 'cashRefund') {
+      await movement({ date: ret.date, type: 'refund', amount: ret.amount, note: `مرجوعی به: ${ret.partyName}` })
     }
     return (await db.returns.add(ret)) as number
   })
@@ -2958,12 +2985,13 @@ export async function deleteVariants(variantIds: number[]): Promise<void> {
  * خریدِ «در راه» که هنوز نرسیده: ارزشش حالا «جنس در راه» است و روز رسیدن به همین سایز می‌آید.
  * اگر سایز حذف شده باشد، موجودی روی ردیف حذف‌شده می‌نشیند و ارزشش از دارایی غیب می‌شود.
  */
-async function refuseIfInTransit(rows: Variant[]): Promise<void> {
+export async function refuseIfInTransit(rows: Variant[]): Promise<void> {
+  if (!rows.length) return
   const ids = new Set(rows.map((v) => v.id))
   const waiting = await db.purchases.filter((p) => !p.deleted && p.received === false && p.lines.some((l) => ids.has(l.variantId))).toArray()
   if (waiting.length) {
     const sizes = [...new Set(waiting.flatMap((p) => p.lines.filter((l) => ids.has(l.variantId)).map((l) => l.size)))]
-    throw new Error(`سایز ${sizes.join('، ')} خریدِ «در راه» دارد (${waiting.map((p) => p.supplierName).join('، ')}) — اول جنس برسد یا خرید لغو شود، بعد حذف کنید`)
+    throw new Error(`سایز ${sizes.join('، ')} خریدِ «در راه» دارد (${waiting.map((p) => p.supplierName).join('، ')}) — اول جنس برسد یا خرید لغو شود، بعد دوباره کوشش کنید`)
   }
 }
 

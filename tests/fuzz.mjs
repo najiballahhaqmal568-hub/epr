@@ -48,7 +48,7 @@ try {
   page.setDefaultTimeout(3_600_000)
   page.on('pageerror', (e) => console.error('خطای صفحه:', e.message))
   await page.goto(`http://localhost:${PORT}/fuzz.html?runs=${runs}&steps=${steps}&from=${from}`)
-  await page.waitForFunction('window.FUZZ_FAIL !== undefined', { timeout: 3_600_000, polling: 1000 })
+  await page.waitForFunction('window.FUZZ_FAIL !== undefined', null, { timeout: 3_600_000, polling: 1000 })
   console.log(await page.evaluate(() => window.FUZZ_REPORT ?? document.getElementById('out').textContent))
   code = await page.evaluate(() => window.FUZZ_FAIL)
   await browser.close()

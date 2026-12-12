@@ -197,8 +197,9 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
   const fairShare = totalAfter > 0 ? Math.round((owed / totalAfter) * 100) : 0
 
   // دفتر: هر قسط و هر پرداخت با «بعد از این: باید … بدهیم/بگیریم»
-  const ledger = buildLenderLedger(payments ?? [], l.id!, lenderSales ?? [])
-  const summary = summarizeLenderAccount(payments ?? [], l.id!)
+  const loadingLedger = !payments || !lenderSales
+  const ledger = loadingLedger ? [] : buildLenderLedger(payments, l.id!, lenderSales)
+  const summary = payments && summarizeLenderAccount(payments, l.id!)
   const goodsTotal = goodsLines.reduce((sum, line) => sum + line.qty * line.unitPrice, 0)
   // همان قاعدهٔ ops.giveCashToLender / giveGoodsToLender: «قرضش را پس دادیم» فقط تا اندازهٔ آنچه باید به او بدهیم
   const settlementRoom = Math.max(0, afn(owed))
@@ -331,7 +332,7 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
 
       <details className="mb-3 rounded-xl border border-slate-200 bg-white p-3 text-sm">
         <summary className="cursor-pointer font-bold text-slate-700">خلاصهٔ کامل رفت‌وآمدها</summary>
-        <div className="mt-2 space-y-1 text-xs">
+        {summary ? <div className="mt-2 space-y-1 text-xs">
           <SummaryRow label="قرض قبلی" value={summary.openingLoan} plus />
           <SummaryRow label="دریافت نقدی قرض" value={summary.cashReceived} plus />
           <SummaryRow label="پرداخت مستقیم فروشنده" value={summary.directSupplier} plus />
@@ -344,7 +345,7 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
           <SummaryRow label="قرض نقدی قبلی به او" value={summary.previousCashLoaned} />
           <SummaryRow label="کفش قبلی بابت تسویه" value={summary.previousGoodsSettlement} />
           <SummaryRow label="کفش قرضی قبلی" value={summary.previousGoodsCredit} />
-        </div>
+        </div> : <p role="status">در حال خواندن حساب…</p>}
       </details>
 
       <button
@@ -1073,7 +1074,7 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
       )}
 
       <p className="mb-2 font-bold text-slate-700">دفتر حساب — این عدد از کجا آمد</p>
-      {ledger.length === 0 && <p className="text-sm text-slate-400">هنوز قسطی ثبت نشده.</p>}
+      {loadingLedger ? <p role="status">در حال خواندن دفتر حساب…</p> : ledger.length === 0 && <p className="text-sm text-slate-400">هنوز قسطی ثبت نشده.</p>}
       {[...ledger].reverse().map((r) => (
         <div key={r.key} className="mb-2 rounded-lg bg-slate-50 p-2 text-sm">
           <div className="flex items-start justify-between gap-2">

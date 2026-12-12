@@ -19,7 +19,7 @@ import { db, type Supplier } from '../db'
 import { afn, addPartnerWithdrawal, recordCapitalCash } from './ops'
 import { netWorth } from './networth'
 import { fmtMoney, startOfDay } from './format'
-import { checkShareRoom, effectiveShareDate } from './shareSchedule'
+import { checkPartnerName, checkShareRoom, effectiveShareDate } from './shareSchedule'
 import { partnershipProfitShares } from './partnershipProfit'
 
 export const PARTNERSHIP_START = 'partnershipStart'
@@ -75,6 +75,7 @@ export async function addPartner(input: AddPartnerInput): Promise<number> {
     }
 
     const partners = await listPartners()
+    checkPartnerName(partners, name)
     const now = Date.now()
     const period = input.profitShareStart !== undefined || input.bringsCash
       ? await effectiveShareDate(input.profitShareStart ?? now, now) : undefined

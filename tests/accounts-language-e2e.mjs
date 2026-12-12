@@ -72,6 +72,7 @@ try {
   const signs = /(^|\s)[+−]\s?[۰-۹]/
   const check = async (name, { head, buttons, after }) => {
     await open(name)
+    if (after) await sheet.getByText(after).first().waitFor()
     const t = await text(sheet)
     assert.match(t, head, `${name}: headline`)
     assert.doesNotMatch(t, signs, `${name}: no +/− on the rows`)

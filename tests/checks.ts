@@ -2775,6 +2775,90 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
     }
   },
   {
+    name: 'یکجا کردن سایز تکراری، رسید خرید در راه را پنهان نمی‌کند',
+    run: async () => {
+      const supplier = await newSupplier()
+      const a = await makeVariant()
+      const b = await makeVariant()
+      const source = (await db.variants.get(b))!.productId
+      const target = (await db.variants.get(a))!.productId
+      await addPurchase(buy(supplier, b, 2, 100, { paid: 0 }))
+      const pending = await addPurchase(buy(supplier, b, 4, 100, { paid: 0, received: false }))
+      const before = await netWorth()
+      await throws('ادغام تا رسیدن جنس رد شود', () => mergeProducts(target, [source]))
+      eq('تعدیل ادغام ناتمام باقی نماند', await db.adjustments.count(), 0)
+      is('سایز مبدأ هنوز فعال است', !!(await db.variants.get(b))!.deleted, false)
+      eq('گدام مبدأ دست‌نخورده', await stockOf(b), 2)
+      await db.variants.update(b, { deleted: true })
+      await throws('رسید به سایز حذف‌شده ثبت نشود', () => receivePurchase(pending))
+      is('خرید همچنان در راه است', (await db.purchases.get(pending))!.received, false)
+      await db.variants.update(b, { deleted: false })
+      await receivePurchase(pending)
+      await mergeProducts(target, [source])
+      const after = await netWorth()
+      eq('هر شش جوره در گدام است', await stockOf(a), 6)
+      eq('دارایی خالص ثابت ماند', after.assets, before.assets)
+      eq('بدهی ثابت ماند', after.payables, before.payables)
+      eq('پول ثابت ماند', after.cash, before.cash)
+      eq('رسید و دو تعدیل در دفتر ماند', await db.adjustments.count(), 3)
+      eq('کنترل سالم', (await runIntegrityCheck()).mismatches.length, 0)
+    }
+  },
+  {
+    name: 'سند با حساب حذف‌شده، قیمت نامعتبر یا مرجوعی حساب دیگر اثری نمی‌گذارد',
+    run: async () => {
+      const s = await newSupplier()
+      const c = await newCustomer()
+      const other = await newCustomer('دیگر')
+      const v = await makeVariant()
+      const purchase = await addPurchase(buy(s, v, 8, 100, { paid: 0 }))
+      const sale = await addSale(sell(v, 1, 200, { customerId: c, paid: 0 }))
+      const back: ReturnDoc = {
+        date: Date.now(), kind: 'customer', refId: sale, partyId: c, partyName: 'مشتری',
+        lines: [{ ...sell(v, 1, 200).lines[0], restock: true }], reason: 'آزمایش', settlement: 'reduceDebt', amount: 200
+      }
+      const snapshot = async () => JSON.stringify(await Promise.all([
+        db.variants.toArray(), db.suppliers.toArray(), db.customers.toArray(), db.cashMovements.toArray(),
+        db.sales.toArray(), db.purchases.toArray(), db.returns.toArray(), db.adjustments.toArray()
+      ]))
+      await db.customers.update(other, { deleted: true })
+      const before = await snapshot()
+      await throws('مشتری حذف شده', () => addSale(sell(v, 1, 200, { customerId: other, paid: 0 })))
+      await throws('مشتری گمشده', () => addSale(sell(v, 1, 200, { customerId: 99999, paid: 0 })))
+      await throws('نقد نامعتبر', () => addSale(sell(v, 1, 200, { paid: NaN })))
+      await throws('خرید با حوالهٔ بی‌صراف', () => addPurchase(buy(s, v, 1, 100, { paid: 0, sarrafAmount: 50 })))
+      await throws('فروشنده گمشده', () => addPurchase(buy(99999, v, 1, 100, { paid: 0 })))
+      await throws('مرجوعی فاکتور گمشده', () => addCustomerReturn({ ...back, refId: 99999 }))
+      await throws('مرجوعی به حساب دیگر', () => addCustomerReturn({ ...back, partyId: other }))
+      await throws('تعداد منفی بدون فاکتور', () => addCustomerReturn({ ...back, refId: undefined, lines: [{ ...back.lines[0], qty: -1 }] }))
+      const supplierBack: ReturnDoc = { ...back, kind: 'supplier', refId: purchase, amount: 100, partyId: s }
+      await throws('مرجوعی با خرید گمشده', () => addSupplierReturn({ ...supplierBack, refId: 99999 }))
+      await throws('مرجوعی به فروشندهٔ گمشده', () => addSupplierReturn({ ...supplierBack, refId: undefined, partyId: 99999 }))
+      is('تمام حساب‌ها و سندها بدون تغییر', await snapshot(), before)
+    }
+  },
+  {
+    name: 'برداشت شریک در روز انتخاب‌شده و جلوگیری از آمیختن حساب شریک‌ها',
+    run: async () => {
+      const start = startOfDay(Date.now() - 3 * 86400000)
+      const partner = { name: 'شریک آزمایشی', capital: 10000, share: 17, bringsCash: true, profitShareStart: start }
+      await addPartner(partner)
+      await throws('نام تکراری', () => addPartner({ ...partner, name: ' شریک آزمایشی ' }))
+      const lender = await db.suppliers.add({ name: partner.name, kind: 'lender', balance: 500 })
+      await throws('تبدیل به شریک هم‌نام', () => convertLoanToCapital(lender, 10))
+      eq('قرض دست‌نخورده', (await db.suppliers.get(lender))!.balance, 500)
+      await throws('برداشت پیش از شراکت', () => addPartnerWithdrawal(partner.name, 250, '', start - 1))
+      const expense: Expense = { type: 'home', date: start - 1, categoryName: 'خانه', amount: 100 }
+      await throws('مصرف پیش از شراکت', () => addExpense({ ...expense }, partner.name))
+      const expenseId = await addExpense({ ...expense, date: start }, partner.name)
+      await throws('اصلاح به پیش از شروع', () => correctExpense(expenseId, { date: start - 1, amount: 100, cashPaid: 100, reason: 'آزمایش' }))
+      await addPartnerWithdrawal(partner.name, 250, 'برداشت', start + 100)
+      eq('تاریخ برداشت', (await db.cashMovements.filter(m => m.type === 'withdrawal').first())!.date, start + 100)
+      eq('فقط دو برداشت درست', await cashBalance(), 9650)
+      eq('سند اصلی باقی ماند', await db.expenses.count(), 1)
+    }
+  },
+  {
     name: 'سهم مالک در مصرف شخصی بر اساس فیصدی روز مصرف تعیین می‌شود',
     run: async () => {
       const id = await db.suppliers.add({ name: 'شریک', kind: 'partner', balance: 0, share: 100 })

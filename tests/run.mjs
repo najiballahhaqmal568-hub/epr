@@ -49,7 +49,7 @@ try {
   const page = await context.newPage()
   page.on('pageerror', (e) => console.error('خطای صفحه:', e.message))
   await page.goto(`http://localhost:${PORT}/tests.html`)
-  await page.waitForFunction('window.TESTS_FAIL !== undefined', { timeout: 120000 })
+  await page.waitForFunction('window.TESTS_FAIL !== undefined', null, { timeout: 120000 })
   console.log(await page.evaluate(() => window.TESTS_REPORT ?? document.getElementById('out').textContent))
   code = await page.evaluate(() => window.TESTS_FAIL)
   await browser.close()

@@ -71,6 +71,8 @@ export function NewPurchaseModal({ onClose }: { onClose: () => void }) {
     if (useSarraf && hawala > 0 && !sarrafId) return setError('صراف را انتخاب کنید')
     const supplier = vendors?.find((s) => s.id === supplierId)
     const sf = sarrafs?.find((s) => s.id === sarrafId)
+    if (!supplier) return setError('تأمین‌کننده را دوباره انتخاب کنید')
+    if (hawala > 0 && !sf) return setError('صراف را دوباره انتخاب کنید')
     try {
       await addPurchase({
         date: Date.now(),

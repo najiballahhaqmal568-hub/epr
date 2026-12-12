@@ -3,6 +3,7 @@ import { useSubmitOnce } from '../../lib/useSubmitOnce'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Expense, type ExpenseCategory } from '../../db'
 import { addExpense, addPartnerWithdrawal, deleteExpense, hasUnlistedOwnerShare } from '../../lib/ops'
+import { participatesOn } from '../../lib/shareSchedule'
 import { fmtMoney, parseNum } from '../../lib/format'
 import { offerUndo } from '../../lib/undo'
 import { Modal, Field, inputCls, PrimaryBtn } from '../../components/ui'
@@ -37,11 +38,12 @@ export function NewExpenseModal({ onClose, preset }: { onClose: () => void; pres
     : ['business', 'home', 'personal', 'withdrawal']
   const needsPartner = hasPartners && mode !== 'business'
   const presetDate = preset?.date ? preset.date + 12 * 60 * 60 * 1000 : undefined
+  const availablePartners = partners?.filter(p => participatesOn(p, presetDate ?? Date.now()))
   const showOwnerShare = (mode === 'home' || mode === 'personal')
     && partners !== undefined && hasUnlistedOwnerShare(partners, presetDate ?? Date.now())
   const ownerSelected = showOwnerShare && shareRecipient === 'owner'
-  const soloPartner = !showOwnerShare && partners?.length === 1 ? partners[0] : undefined
-  const chosenPartner = shareRecipient === '' ? soloPartner : partners?.find((x) => String(x.id) === shareRecipient)
+  const soloPartner = !showOwnerShare && availablePartners?.length === 1 ? availablePartners[0] : undefined
+  const chosenPartner = shareRecipient === '' ? soloPartner : availablePartners?.find((x) => String(x.id) === shareRecipient)
 
   async function save() {
     const amt = parseNum(amount)
@@ -50,7 +52,7 @@ export function NewExpenseModal({ onClose, preset }: { onClose: () => void; pres
       if (needsPartner && !ownerSelected && !chosenPartner) return setError('انتخاب کنید این پول از سهم چه کسی کم شود')
       if (mode === 'partner') {
         if (!chosenPartner) return setError('شریک را انتخاب کنید')
-        await addPartnerWithdrawal(chosenPartner.name, amt, note.trim() || undefined)
+        await addPartnerWithdrawal(chosenPartner.name, amt, note.trim() || undefined, presetDate)
         onClose()
         return
       }
@@ -113,7 +115,8 @@ export function NewExpenseModal({ onClose, preset }: { onClose: () => void; pres
           <select className={inputCls} value={ownerSelected ? 'owner' : chosenPartner?.id ?? ''} onChange={(e) => setShareRecipient(e.target.value)}>
             <option value="">انتخاب کنید...</option>
             {showOwnerShare && <option value="owner">سهم مالک</option>}
-            {partners?.map((p) => (
+            {mode === 'partner' && !availablePartners?.length && <option disabled>در این تاریخ شریک فعال نیست</option>}
+            {availablePartners?.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>

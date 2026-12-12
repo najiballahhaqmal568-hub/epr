@@ -9,6 +9,7 @@
  * برای همین هر انتقالِ موجودی با دو سند تعدیل ثبت می‌شود (منفی از مبدأ،
  * مثبت به مقصد) تا کنترل حساب‌ها و همگام‌سازی موبایل‌های دیگر هم درست بماند.
  */
+import { refuseIfInTransit } from './ops'
 import { weightedCost, applyRebuiltCosts } from './costing'
 import { db, newUuid, type Product, type Variant } from '../db'
 
@@ -93,7 +94,7 @@ export async function mergeProducts(targetId: number, sourceIds: number[]): Prom
 
   await db.transaction('rw', [db.products, db.variants, db.adjustments, db.sales, db.purchases, db.returns], async () => {
     const target = await db.products.get(targetId)
-    if (!target) throw new Error('جنس مقصد پیدا نشد')
+    if (!target || target.deleted) throw new Error('جنس مقصد پیدا نشد')
 
     const all = await db.variants.filter((v) => !v.deleted).toArray()
     const targetVariants = all.filter((v) => v.productId === targetId)
@@ -102,9 +103,12 @@ export async function mergeProducts(targetId: number, sourceIds: number[]): Prom
       .filter((v) => v.productId === targetId || sources.includes(v.productId))
       .reduce((s, v) => s + v.stockQty, 0)
 
+    // تنها سایزهای همسان حذف می‌شوند. سایز منتقل‌شده با همان شناسه رسید می‌گیرد.
+    const combinedSources: Variant[] = []
     const now = Date.now()
     for (const srcId of sources) {
       const src = await db.products.get(srcId)
+      if (!src || src.deleted) throw new Error('جنس مبدأ یافت نشد')
       for (const v of all.filter((x) => x.productId === srcId)) {
         const twin = byKey.get(variantKey(v))
         if (!twin) {
@@ -116,6 +120,7 @@ export async function mergeProducts(targetId: number, sourceIds: number[]): Prom
         }
         // سایز تکراری — موجودی جمع می‌شود، با دو سند (منفی از مبدأ، مثبت به مقصد)
         // تا کنترل حساب‌ها و موبایل دوم همان عدد را بسازند
+        combinedSources.push(v)
         const qty = v.stockQty
         if (qty !== 0) {
           const note = `یکجا شدن با «${target.name}»`
@@ -175,6 +180,7 @@ export async function mergeProducts(targetId: number, sourceIds: number[]): Prom
     }
 
     // قیمت تمام‌شده از روی اسناد بازسازی می‌شود — همان دو سندی که همین‌جا نوشتیم
+    await refuseIfInTransit(combinedSources)
     await applyRebuiltCosts()
 
     const after = await db.variants.filter((v) => !v.deleted && v.productId === targetId).toArray()
