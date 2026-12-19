@@ -2078,7 +2078,9 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       eq('قیمت تمام‌شدهٔ نو', await costOf(vId), 540)
       eq('گدام دست‌نخورده', await stockOf(vId), 8)
       eq('قرض تأمین‌کننده جدا است', (await db.suppliers.get(supId))!.balance, 5000)
-      eq('مفادِ ثبت‌شده ثابت می‌ماند', await profitAndLoss(), 600)
+      // 2 × (900 − 540) after reducing freight by 60 per pair.
+      eq('سهم کرایهٔ اصلاح‌شده در مفاد دو جوړه', await profitAndLoss(), 720)
+      eq('مفاد با تغییر دارایی برابر است', (await settlement()).assets - 3000, 720)
       eq('ردّ اصلاح ماند', ((await db.purchases.get(p1))!.landingCorrections ?? []).length, 1)
 
       // تفاوت به «بعداً» رود و بعد پرداختش کنیم
@@ -2101,6 +2103,7 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       )
       eq('شکست: قرض صراف تغییری نکرد', (await db.suppliers.get(sId))!.balance, 200)
       eq('شکست: مجموع تغییری نکرد', (await db.purchases.get(p1))!.landingCost, 1100)
+      eq('مفاد پس از همهٔ اصلاح‌ها', await profitAndLoss(), 580)
 
       eq('جریان صندوق با دفتر یکی است', await cashLedgerEnd(), await cashBalance())
     }

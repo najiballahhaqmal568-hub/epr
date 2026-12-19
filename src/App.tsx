@@ -22,6 +22,7 @@ import { fmtNum, fmtMoney } from './lib/format'
 import { getSupa, getProfile, getServerConfig, isPasswordRecoveryUrl, type Profile } from './lib/supa'
 import { startSync, syncNow } from './lib/sync'
 import { Icon } from './components/Icon'
+import { PostingWarnings } from './components/PostingWarnings'
 import { SyncIndicator } from './components/SyncIndicator'
 import { UndoToast } from './components/UndoToast'
 
@@ -341,6 +342,7 @@ export default function App() {
         <SyncIndicator onDetails={() => { if (salePending) return; setSettingsSection('account'); setTab('settings') }} />
       </header>
       <main className="app-content" id="main-content">
+      <PostingWarnings />
       {relogin && (
         <div className="flex items-center gap-2 bg-[#FFB340] p-2.5 text-[#1D1D1F]">
           <span className="flex-1 text-sm font-bold">

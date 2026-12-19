@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { fmtNum, fmtMoney, fmtDate } from '../../lib/format'
 import { Card, PrimaryBtn } from '../../components/ui'
-import { runIntegrityCheck, fixMismatch, type IntegrityReport, type Mismatch } from '../../lib/integrity'
+import { runIntegrityCheck, fixMismatches, type IntegrityReport, type Mismatch } from '../../lib/integrity'
 import { accessFlags, db } from '../../db'
 import { overpaidSales, type OverpaidSale } from '../../lib/overpaid'
 import { overReturnedSales, type OverReturnedSale } from '../../lib/returns'
@@ -32,10 +32,15 @@ function IntegrityCard() {
     if (!report) return
     if (!confirm(`${fmtNum(report.mismatches.length)} عدد برابر جمع اسناد شود؟`)) return
     setBusy(true)
-    for (const m of report.mismatches) await fixMismatch(m)
-    setReport(await runIntegrityCheck())
-    setMsg('اصلاح شد ✓')
-    setBusy(false)
+    try {
+      await fixMismatches(report.mismatches)
+      setReport(await runIntegrityCheck())
+      setMsg('اصلاح شد ✓')
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
   }
 
   const unit = (m: Mismatch) => (m.kind === 'variant' ? `${fmtNum(m.stored)} → ${fmtNum(m.computed)} جوړه` : `${fmtMoney(m.stored)} → ${fmtMoney(m.computed)}`)

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { downloadBackupNow, readLastBackupAt } from '../lib/backupReminder'
+import { db } from '../db'
+import { downloadBackupNow, noteBackupDone, readLastBackupAt } from '../lib/backupReminder'
 import { fmtDateShort } from '../lib/format'
 import { exportBackup, importBackup, type BackupImportMode } from '../lib/ops'
 import { hasPendingCloudRestore, syncNow } from '../lib/sync'
@@ -33,6 +34,13 @@ export default function Settings({
   const replaceFileRef = useRef<HTMLInputElement>(null)
   const [msg, setMsg] = useState('')
   const lastBackupAt = useLiveQuery(readLastBackupAt, [])
+  const [requested, setRequested] = useState<number | null>(null)
+  const showBackup = !isStaff && (section === 'all' || section === 'backup')
+  const copies = useLiveQuery(async () => {
+    const profile = (await db.settings.get('cachedProfile'))?.value as { role?: string; shop_id?: string } | undefined
+    if (profile?.role !== 'owner' || !profile.shop_id || !showBackup) return []
+    return db.recoveryCopies.where('shopId').equals(profile.shop_id).reverse().toArray()
+  }, [section, isStaff])
   const [restoreBusy, setRestoreBusy] = useState(false)
   const show = (...sections: SettingsSection[]) => section === 'all' || sections.includes(section)
   const titles: Record<SettingsSection, string> = {
@@ -53,12 +61,17 @@ export default function Settings({
     a.href = url
     a.download = filename
     a.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
 
   async function backup() {
-    await downloadBackupNow()
-    setMsg('✅ فایل بکاپ آماده دانلود شد. آن را در جای امن (گوگل درایو، واتساپ خودتان...) نگه دارید.')
+    try {
+      const started = Date.now()
+      await downloadBackupNow()
+      setRequested(started)
+    } catch (error) {
+      setMsg(String(error))
+    }
   }
 
   async function restore(file: File, mode: BackupImportMode) {
@@ -133,6 +146,21 @@ export default function Settings({
             <button onClick={backup} className="w-full rounded-xl bg-[var(--action)] py-3 font-bold text-white">
               دانلود فایل بکاپ
             </button>
+            {requested !== null && <div className="mt-3 text-sm">
+              <p>پس از دیدن فایل در پوشهٔ دانلود، ذخیره شدن آن را تأیید کنید.</p>
+              <button className="min-h-12 font-bold text-teal-800" onClick={async () => {
+                await noteBackupDone(requested)
+                setRequested(null)
+              }}>فایل ذخیره شد</button>
+              <button className="mx-4 min-h-12" onClick={() => setRequested(null)}>دانلود نشد</button>
+            </div>}
+            {!!copies?.length && <div className="mt-3 text-sm">
+              <p>نسخه‌های پیش از جایگزینی در همین موبایل محفوظ است. پیش از ادغام، سندهای ارسال‌نشده را جداگانه بررسی کنید.</p>
+              {copies.map(copy => <button className="block min-h-12 font-bold" key={copy.id}
+                onClick={() => downloadJson(copy.json, 'atel-recovery-' + copy.savedAt + '.json')}>
+                دانلود نسخهٔ قبلی · {new Date(copy.savedAt).toLocaleString('fa-AF')}
+              </button>)}
+            </div>}
           </Card>
 
           <Card>

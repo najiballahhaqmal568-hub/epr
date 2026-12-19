@@ -51,6 +51,14 @@ export async function mergeShopRecords(data: Backup, conflicts: SyncStateRow[], 
       seen.add(uuid)
       const existing = await db.table(table).where('uuid').equals(uuid).first()
       if (existing) {
+        // Insert-only merge cannot take a reversal while skipping its parent
+        // tombstone. Abort the entire transaction, including earlier inserts.
+        const financial = ['sales','purchases','payments','expenses','returns','cashMovements','adjustments'].includes(table)
+        const differs = ['amount','total','paid','cashPaid','creditAmount','qtyChange','correctedByUuid','correctionOfUuid']
+          .some(k => (row[k] ?? null) !== (existing[k] ?? null))
+        if (financial && (!!row.deleted !== !!existing.deleted || differs)) {
+          throw new Error('نسخه‌های یک سند مالی با هم فرق دارند. ادغام لغو شد و هیچ تغییری ثبت نشد. هر دو بکاپ را نگه دارید و سند را بررسی کنید.')
+        }
         mapping.set(id, existing.id)
         continue
       }

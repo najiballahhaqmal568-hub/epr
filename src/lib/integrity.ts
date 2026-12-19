@@ -134,6 +134,19 @@ export async function runIntegrityCheck(): Promise<IntegrityReport> {
 
 /** اصلاح: عدد ذخیره‌شده برابر عددِ ساخته‌شده از اسناد می‌شود */
 export async function fixMismatch(m: Mismatch): Promise<void> {
+  return fixMismatches([m])
+}
+
+export async function fixMismatches(requested: Mismatch[]): Promise<void> {
+  const keys = new Set(requested.map(m => m.kind + ':' + m.id))
+  await db.transaction('rw', [db.sales, db.purchases, db.payments, db.expenses, db.adjustments, db.returns,
+    db.variants, db.customers, db.suppliers, db.products], async () => {
+    const current = await runIntegrityCheck()
+    for (const m of current.mismatches) if (keys.has(m.kind + ':' + m.id)) await repairCurrent(m)
+  })
+}
+
+async function repairCurrent(m: Mismatch) {
   if (m.kind === 'cost') await db.variants.update(m.id, { purchasePrice: m.computed })
   else if (m.kind === 'variant') await db.variants.update(m.id, { stockQty: m.computed })
   else if (m.kind === 'customer') await db.customers.update(m.id, { balance: m.computed })

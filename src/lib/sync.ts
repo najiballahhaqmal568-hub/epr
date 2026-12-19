@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { reviewRefunds } from './refundConflicts'
 import { applyRebuiltCosts } from './costing'
 import { applyDocument, type DocTable } from './effects'
-import { db, newUuid, writeAsRemote, SYNC_TABLES, type SyncTable } from '../db'
+import { db, newUuid, saleCashPaid, type Sale, writeAsRemote, SYNC_TABLES, type SyncTable } from '../db'
 import { getSupa, getProfile } from './supa'
 import { receiptReplayDecision } from './customerGoodsReceiptSync'
 import { RECEIPT_UUID } from './customerGoodsReceiptTypes'
@@ -92,24 +93,13 @@ async function getDeviceId(): Promise<string> {
 }
 
 /** نقشهٔ uuid ↔ id محلی برای یک جدول */
-async function uuidMap(table: SyncTable): Promise<Map<string, number>> {
-  const rows = await db.table(table).toArray()
-  const m = new Map<string, number>()
-  rows.forEach((r) => r.uuid && m.set(r.uuid, r.id))
-  return m
-}
-async function idMap(table: SyncTable): Promise<Map<number, string>> {
-  const rows = await db.table(table).toArray()
-  const m = new Map<number, string>()
-  rows.forEach((r) => r.uuid && m.set(r.id, r.uuid))
-  return m
-}
 
 /** تبدیل ارجاع‌های عددی محلی به uuid قبل از ارسال */
 export async function encodeRefs(table: SyncTable, rec: Record<string, unknown>): Promise<Record<string, unknown>> {
   const out = { ...rec }
   delete out.id
   delete out.localUpdatedAt
+  delete out.uploadDirty
   // JSON omits undefined. Send explicit clears so patching a lender on a
   // second phone cannot retain a removed number or note.
   if (table === 'suppliers' && out.kind === 'lender') {
@@ -118,7 +108,7 @@ export async function encodeRefs(table: SyncTable, rec: Record<string, unknown>)
   }
   const enc = async (field: string, refTable: SyncTable, target: string) => {
     const v = out[field]
-    if (typeof v === 'number') out[target] = (await idMap(refTable)).get(v) ?? null
+    if (typeof v === 'number') out[target] = (await db.table(refTable).get(v))?.uuid ?? null
   }
   if (table === 'variants') await enc('productId', 'products', 'productUuid')
   if (table === 'sales') {
@@ -161,7 +151,7 @@ export async function encodeRefs(table: SyncTable, rec: Record<string, unknown>)
       delete out.sarrafId
     }
     if (direct && typeof direct.supplierId === 'number') {
-      const supplierUuid = (await idMap('suppliers')).get(direct.supplierId)
+      const supplierUuid = (await db.suppliers.get(direct.supplierId))?.uuid
       if (!supplierUuid) throw new RecoverableSyncReferenceError('حساب فروشنده هنوز همگام نشده است؛ دوباره همگام کنید.')
       out.directPayment = { ...direct, supplierUuid, supplierId: undefined }
     }
@@ -209,7 +199,9 @@ export async function encodeRefs(table: SyncTable, rec: Record<string, unknown>)
     delete out.supplierId
   }
   for (const field of ['lines', 'goodsLines'] as const) if (field in out && Array.isArray(out[field])) {
-    const vmap = await idMap('variants')
+    const ids = (out[field] as { variantId?: number }[]).map(l => l.variantId).filter((id): id is number => typeof id === 'number')
+    const variants = await db.variants.bulkGet([...new Set(ids)])
+    const vmap = new Map(variants.map(v => [v?.id, v?.uuid]))
     out[field] = (out[field] as Array<Record<string, unknown>>).map((l) => ({
       ...l,
       variantUuid: typeof l.variantId === 'number' ? (vmap.get(l.variantId) ?? null) : null
@@ -243,7 +235,7 @@ export async function decodeRefs(table: SyncTable, rec: Record<string, unknown>,
   const dec = async (target: string, refTable: SyncTable, field: string) => {
     const u = out[target]
     if (typeof u === 'string') {
-      const local = (await uuidMap(refTable)).get(u)
+      const local = (await db.table(refTable).where('uuid').equals(u).first())?.id
       if (local !== undefined) out[field] = local
       else if (strict) throw notArrived(refTable)
     }
@@ -334,7 +326,9 @@ export async function decodeRefs(table: SyncTable, rec: Record<string, unknown>,
     out.supplierId = supplier.id
   }
   for (const field of ['lines', 'goodsLines'] as const) if (field in out && Array.isArray(out[field])) {
-    const vmap = await uuidMap('variants')
+    const ids = (out[field] as { variantUuid?: string }[]).map(l => l.variantUuid).filter((id): id is string => typeof id === 'string')
+    const variants = await db.variants.where('uuid').anyOf([...new Set(ids)]).toArray()
+    const vmap = new Map(variants.map(v => [v.uuid, v.id]))
     out[field] = (out[field] as Array<Record<string, unknown>>).map((l) => {
       const local = typeof l.variantUuid === 'string' ? vmap.get(l.variantUuid) : undefined
       if (local === undefined && typeof l.variantUuid === 'string' && strict) throw notArrived('variants')
@@ -392,8 +386,9 @@ const OVERLAP = 60_000
 type UploadAck = Record<string, number>
 function pendingRows(table: SyncTable, cursor: number, ack?: UploadAck) {
   const lower = ack ? cursor - OVERLAP : cursor
-  return db.table(table).where('localUpdatedAt').aboveOrEqual(Math.max(1, lower))
-    .filter(row => !ack || ack[row.uuid] !== row.localUpdatedAt)
+  return db.table(table).where('uploadDirty').equals(1)
+    .or('localUpdatedAt').aboveOrEqual(Math.max(1, lower))
+    .filter(row => row.uploadDirty === 1 || (row.uploadDirty == null && (!ack || ack[row.uuid] !== row.localUpdatedAt)))
 }
 
 async function pushTable(
@@ -437,7 +432,11 @@ async function pushTable(
       if (r.localUpdatedAt >= lower) recent.set(r.uuid, r.localUpdatedAt)
     }
   }
-  await db.transaction('rw', db.syncState, async () => {
+  await writeAsRemote([table, 'syncState'], async () => {
+    // A later edit (even in the same millisecond) stays pending.
+    const uploaded = new Map(rows.map(row => [row.uuid, row.localUpdatedAt]))
+    await db.table(table).where('id').anyOf(rows.map(row => row.id))
+      .filter(row => uploaded.get(row.uuid) === row.localUpdatedAt).modify({ uploadDirty: 0 })
     await setState(`push:${table}`, scanStart)
     await setState(ackKey, Object.fromEntries(recent))
     if (merging.size) await db.syncState.delete(mergeKey)
@@ -530,10 +529,10 @@ async function repairMisplacedRefs(generation: number): Promise<number> {
     }
   }
   if (fixed) {
-    const { runIntegrityCheck, fixMismatch } = await import('./integrity')
+    const { runIntegrityCheck, fixMismatches } = await import('./integrity')
     const report = await runIntegrityCheck()
-    await writeAsRemote(['variants', 'customers', 'suppliers'], async () => {
-      for (const m of report.mismatches) if (m.kind !== 'cost' && touched[m.kind].has(m.id)) await fixMismatch(m)
+    await writeAsRemote([...SYNC_TABLES], async () => {
+      await fixMismatches(report.mismatches.filter(m => m.kind !== 'cost' && touched[m.kind].has(m.id)))
     })
     await applyRebuiltCosts()
   }
@@ -585,6 +584,11 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
   rec.deleted = row.deleted
   await writeAsRemote([...SYNC_TABLES, 'syncState'], async () => {
     const existing = await db.table(table).where('uuid').equals(row.uuid).first()
+    if ((table === 'returns' && rec.saleClaim) || (table === 'sales' && row.deleted) ||
+        (table === 'cashMovements' && rec.type === 'refund')) {
+      // Durable across interrupted pages. Review after all linked rows arrive.
+      await db.syncState.put({ key: 'reviewRefunds', value: true })
+    }
     const oldMeta = existing?.directTrade as { uuid?: string; revision?: string; previousRevision?: string } | undefined
     const newMeta = rec.directTrade as { uuid?: string; revision?: string; previousRevision?: string } | undefined
     // A delayed predecessor must never roll a document back after its direct successor.
@@ -622,7 +626,17 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
       if (!existing) {
         delete rec.id
         const wasDeleted = Boolean(rec.deleted)
-        await db.table(table).add(rec)
+        const id = await db.table(table).add(rec)
+        // A network drop may leave the separate cash table one upload behind.
+        // The sale and its known posting are atomic locally and share the original UUID.
+        if (table === 'sales' && !wasDeleted && typeof rec.cashPostingUuid === 'string') {
+          const sale = rec as unknown as Sale
+          const amount = saleCashPaid(sale)
+          if (amount > 0 && !(await db.cashMovements.where('uuid').equals(rec.cashPostingUuid).first())) {
+            await db.cashMovements.add({ uuid: rec.cashPostingUuid, type: 'sale', date: sale.date,
+              amount, refId: Number(id), box: 'دکان', note: sale.customerName })
+          }
+        }
         if (!wasDeleted) await applyDocEffects(table, rec, false)
         if (table === 'adjustments' && rec.goodsReceiptChild) {
           await rebuildReceiptAdjustmentCosts((rec.goodsReceiptChild as { receiptUuid: string }).receiptUuid)
@@ -652,10 +666,12 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
         await replaceDocument(table, existing, rec)
         const child = (rec.goodsReceiptChild ?? existing.goodsReceiptChild) as { receiptUuid: string }
         await rebuildReceiptAdjustmentCosts(child.receiptUuid)
-      } else if (table === 'expenses' && (existing.shippingPaymentUuid || rec.shippingPaymentUuid)) {
-        // Concurrent freight corrections share deterministic child UUIDs. The
-        // winning shop share must replace the old value, including a zero share.
-        await replaceDocument(table, existing, rec)
+      } else if (table === 'expenses') {
+        // A correction can change or clear the creditor as well as the amount.
+        // Full replacement also removes optional fields omitted by JSON.
+        if (!existing.deleted) await applyDocEffects(table, existing, true)
+        await db.expenses.put({ ...rec, id: existing.id } as typeof existing)
+        if (!rec.deleted) await applyDocEffects(table, rec, false)
       } else if (table === 'cashMovements') {
         // حرکت‌های صندوقِ اصلاح نیز uuid ثابت دارند؛ آخرین نسخه جای قبلی می‌نشیند.
         await db.table(table).update(existing.id, { ...existing, ...rec, id: existing.id, uuid: existing.uuid })
@@ -679,7 +695,14 @@ async function currentGeneration(shopId: string): Promise<number> {
 }
 
 async function clearForGeneration(shopId: string, generation: number): Promise<void> {
-  await db.transaction('rw', [...SYNC_TABLES.map((t) => db.table(t)), db.syncState], async () => {
+  const { exportBackup } = await import('./ops')
+  await db.transaction('rw', [...SYNC_TABLES, 'syncState', 'settings', 'candidates', 'recoveryCopies'], async () => {
+    const previous = await getState('cloudShopId')
+    // Save the whole graph, including references required by offline documents.
+    // If local storage is full the transaction aborts before clearing any data.
+    if (previous === shopId || !previous) {
+      await db.recoveryCopies.add({ shopId, savedAt: Date.now(), json: await exportBackup() })
+    }
     for (const table of SYNC_TABLES) await db.table(table).clear()
     await db.syncState.clear()
     await db.syncState.bulkPut([
@@ -788,23 +811,29 @@ export async function replaceCloudWithLocalSnapshot(): Promise<{ shopId: string;
 
   // Build and encode the entire snapshot before creating a server batch. This
   // catches malformed local records while the old cloud copy is still live.
-  for (const table of SYNC_TABLES) {
-    const staged: RestoreStageRow[] = []
-    for (const row of await db.table(table).toArray()) {
-      if (!row.uuid) throw new Error(`بکاپ ناقص است: شناسهٔ ${table} یافت نشد`)
-      staged.push({
-        batch_id: '',
-        shop_id: profile.shop_id,
-        table_name: REMOTE[table],
-        uuid: row.uuid,
-        device_id: deviceId,
-        deleted: Boolean(row.deleted),
-        data: await encodeRefs(table, row)
-      })
+  const revisions = new Map<SyncTable, Map<string, number>>()
+  await db.transaction('r', [...SYNC_TABLES], async () => {
+    for (const table of SYNC_TABLES) {
+      const staged: RestoreStageRow[] = []
+      const stamps = new Map<string, number>()
+      for (const row of await db.table(table).toArray()) {
+        if (!row.uuid) throw new Error(`بکاپ ناقص است: شناسهٔ ${table} یافت نشد`)
+        stamps.set(row.uuid, row.localUpdatedAt)
+        staged.push({
+          batch_id: '',
+          shop_id: profile.shop_id,
+          table_name: REMOTE[table],
+          uuid: row.uuid,
+          device_id: deviceId,
+          deleted: Boolean(row.deleted),
+          data: await encodeRefs(table, row)
+        })
+      }
+      expectedCounts[REMOTE[table]] = staged.length
+      stagedByTable.set(table, staged)
+      revisions.set(table, stamps)
     }
-    expectedCounts[REMOTE[table]] = staged.length
-    stagedByTable.set(table, staged)
-  }
+  })
 
   let batchId: string | null = null
   try {
@@ -836,8 +865,16 @@ export async function replaceCloudWithLocalSnapshot(): Promise<{ shopId: string;
       // Rows modified after snapshotStartedAt must still be sent normally.
       ...SYNC_TABLES.map((table) => ({ key: `push:${table}`, value: snapshotStartedAt - 1 }))
     ]
-    await db.syncState.bulkPut(stateRows)
-    await db.syncState.delete('restorePending')
+    await writeAsRemote([...SYNC_TABLES, 'syncState'], async () => {
+      // Only acknowledge the exact revisions in the committed snapshot.
+      // A sale entered while staging was in flight still needs to go out.
+      for (const [table, stamps] of revisions) {
+        await db.table(table).where('uploadDirty').equals(1)
+          .filter(r => stamps.get(r.uuid) === r.localUpdatedAt).modify({ uploadDirty: 0 })
+      }
+      await db.syncState.bulkPut(stateRows)
+      await db.syncState.bulkDelete(['restorePending', 'restoreSource'])
+    })
     return { shopId: profile.shop_id, generation }
   } catch (error) {
     if (batchId) {
@@ -890,6 +927,7 @@ export async function syncNow(throwOnError = false): Promise<void> {
     await db.syncState.delete('restorePushMode')
     await pushUnsentRows(profile.shop_id, deviceId, generation)
     for (const t of SYNC_TABLES) await pullTable(t, deviceId, generation)
+    if (await getState('reviewRefunds')) await reviewRefunds()
     await repairMisplacedRefs(generation)
     const lastSync = Date.now()
     await setState('lastSuccessfulSync', lastSync)

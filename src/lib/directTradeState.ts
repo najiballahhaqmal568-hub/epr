@@ -22,7 +22,7 @@ const MAX_DATE = 8_640_000_000_000_000
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical)
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-    .filter(([key, child]) => key !== 'id' && key !== 'localUpdatedAt' && !(key === 'deleted' && child === false))
+    .filter(([key, child]) => key !== 'id' && key !== 'localUpdatedAt' && key !== 'uploadDirty' && !(key === 'deleted' && child === false))
     .sort(([a], [b]) => a.localeCompare(b)).map(([key, child]) => [key, canonical(child)]))
   return value
 }
@@ -137,10 +137,10 @@ export async function loadDirectTrade(tradeUuid: string): Promise<DirectTradeSta
     sarrafId: undefined, sarrafUuid: payment.sarrafId === undefined ? undefined : supplierRefs.get(payment.sarrafId)?.uuid,
     directPayment: payment.directPayment ? { ...payment.directPayment, supplierId: undefined,
       supplierUuid: payment.directPayment.supplierId === undefined ? payment.directPayment.supplierUuid : supplierRefs.get(payment.directPayment.supplierId)?.uuid } : undefined }))
-  const portableFreightPayments = stableRows(freightPayments, ['id', 'localUpdatedAt', 'partyId', 'partyUuid', 'sarrafId', 'sarrafUuid', 'lenderId', 'lenderUuid'])
+  const portableFreightPayments = stableRows(freightPayments, ['id', 'localUpdatedAt', 'uploadDirty', 'partyId', 'partyUuid', 'sarrafId', 'sarrafUuid', 'lenderId', 'lenderUuid'])
     .map(payment => ({ ...payment, partyUuid: payment.partyType === 'customer' ? customer?.uuid : undefined }))
-  const portableFreightExpenses = stableRows(freightExpenses, ['id', 'localUpdatedAt', 'categoryId', 'categoryUuid', 'creditorId', 'creditorUuid'])
-  const portableFreightCash = stableRows(freightCash, ['id', 'localUpdatedAt', 'refId'])
+  const portableFreightExpenses = stableRows(freightExpenses, ['id', 'localUpdatedAt', 'uploadDirty', 'categoryId', 'categoryUuid', 'creditorId', 'creditorUuid'])
+  const portableFreightCash = stableRows(freightCash, ['id', 'localUpdatedAt', 'uploadDirty', 'refId'])
   const token = JSON.stringify(canonical({ tradeUuid, sale: portableSale, purchase: portablePurchase, payments: portablePayments,
     freightPayments: portableFreightPayments, freightExpenses: portableFreightExpenses, freightCash: portableFreightCash,
     parties, conflictRows: conflictRows.map(row => row.value) }))

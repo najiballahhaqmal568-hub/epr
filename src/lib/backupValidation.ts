@@ -1,0 +1,82 @@
+import { SYNC_TABLES, type SyncTable } from '../db'
+
+type Row = Record<string, unknown>
+const invalid = (part: string): never => {
+  throw new Error(`بکاپ ناقص یا نادرست است (${part}). معلومات فعلی تغییر نکرد.`)
+}
+
+// Version 1/2 exports may omit newer tables or UUIDs. Only a complete
+// snapshot may replace the cloud. Empty arrays are distinct from absent keys.
+export function validateBackup(version: unknown, data: Record<string, Row[]>, replace: boolean) {
+  if (![1, 2, 3].includes(Number(version)) || typeof version !== 'number' ||
+      typeof data !== 'object' || !data || Array.isArray(data)) invalid('نسخه')
+  const strict = version === 3 || replace
+  const ids = new Map<string, Set<unknown>>()
+  const uuids = new Map<string, Set<unknown>>()
+  for (const table of [...SYNC_TABLES, 'settings', 'candidates']) {
+    const rows = data[table]
+    if (!strict && rows === undefined) continue
+    if (!Array.isArray(rows)) invalid(table)
+    const keys = new Set<unknown>(), stable = new Set<unknown>()
+    ids.set(table, keys)
+    uuids.set(table, stable)
+    for (const row of rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) invalid(table)
+      const key = table === 'settings' ? row.key : row.id
+      if (keys.has(key) || (table === 'settings' ? typeof key !== 'string' : !Number.isSafeInteger(key) || Number(key) <= 0)) invalid(table)
+      keys.add(key)
+      if (table === 'settings' || table === 'candidates') continue
+      if (row.uuid != null || version === 3) {
+        if (typeof row.uuid !== 'string' || !row.uuid || stable.has(row.uuid)) invalid(table)
+        stable.add(row.uuid)
+      }
+      if (row.deleted != null && typeof row.deleted !== 'boolean') invalid(table)
+    }
+  }
+  if (!SYNC_TABLES.some(t => Array.isArray(data[t]))) invalid('جدول‌ها')
+  const link = (table: SyncTable, value: unknown, required = false) => {
+    if ((required || value != null) && !ids.get(table)?.has(value)) invalid(table)
+  }
+  const numeric = (value: unknown, name: string) => { if (!Number.isFinite(value)) invalid(name) }
+  for (const table of SYNC_TABLES) for (const row of data[table] ?? []) {
+    if (table === 'variants') {
+      link('products', row.productId, true)
+      numeric(row.stockQty, table)
+      numeric(row.purchasePrice, table)
+    }
+    if (table === 'customers' || table === 'suppliers') numeric(row.balance, table)
+    if (['sales', 'purchases', 'adjustments', 'returns', 'payments', 'expenses', 'cashMovements'].includes(table)) numeric(row.date, table)
+    if (['payments', 'expenses', 'cashMovements', 'returns'].includes(table)) numeric(row.amount, table)
+    if (table === 'purchases' || table === 'sales') {
+      numeric(row.total, table)
+      numeric(row.paid, table)
+    }
+    if (table === 'adjustments') {
+      numeric(row.qtyChange, table)
+      link('variants', row.variantId, true)
+      link('purchases', row.refId)
+    }
+    link('customers', row.customerId)
+    link('expenseCategories', row.categoryId)
+    for (const k of ['supplierId','lenderId','expenseCreditorId','sarrafId','landingSarrafId','creditorId']) link('suppliers', row[k], table === 'purchases' && k === 'supplierId')
+    if (table === 'payments' || table === 'returns') {
+      const kind = row.partyType ?? row.kind
+      if (kind !== 'customer' && kind !== 'supplier') invalid(table)
+      link(kind === 'customer' ? 'customers' : 'suppliers', row.partyId, table === 'payments')
+      if (table === 'returns') link(kind === 'customer' ? 'sales' : 'purchases', row.refId)
+    }
+    if (['sales', 'purchases', 'returns'].includes(table) && !Array.isArray(row.lines)) invalid(table)
+    for (const field of ['lines', 'goodsLines']) {
+      const lines = row[field]
+      if (lines == null) continue
+      if (!Array.isArray(lines)) throw new Error('خطوط سند در بکاپ معتبر نیست')
+      for (const line of lines) {
+        if (!line || !Number.isInteger(line.qty) || line.qty <= 0) invalid(table)
+        link('variants', line.variantId, field === 'lines')
+      }
+    }
+    for (const field of ['cashPostingUuid', 'refundPostingUuid']) {
+      if (row[field] != null && !uuids.get('cashMovements')?.has(row[field])) invalid('صندوق')
+    }
+  }
+}

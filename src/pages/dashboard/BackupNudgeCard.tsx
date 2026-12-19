@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { downloadBackupNow, readBackupNudge, snoozeBackupNudge } from '../../lib/backupReminder'
+import { downloadBackupNow, noteBackupDone, readBackupNudge, snoozeBackupNudge } from '../../lib/backupReminder'
 import { fmtNum } from '../../lib/format'
 
 /**
@@ -10,6 +10,7 @@ import { fmtNum } from '../../lib/format'
 export default function BackupNudgeCard() {
   const nudge = useLiveQuery(() => readBackupNudge(), [])
   const [busy, setBusy] = useState(false)
+  const [downloaded, setDownloaded] = useState<number | null>(null)
   const [done, setDone] = useState(false)
   const [error, setError] = useState('')
 
@@ -18,8 +19,9 @@ export default function BackupNudgeCard() {
     setBusy(true)
     setError('')
     try {
+      const started = Date.now()
       await downloadBackupNow()
-      setDone(true)
+      setDownloaded(started)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -27,6 +29,17 @@ export default function BackupNudgeCard() {
     }
   }
 
+  if (downloaded !== null) {
+    return <section role="status" aria-label="بکاپ" className="mb-4 rounded-xl bg-white p-4">
+      <p>پس از دیدن فایل بکاپ در پوشهٔ دانلود، ذخیره شدن آن را تأیید کنید.</p>
+      <button className="min-h-12 font-bold text-teal-800" onClick={async () => {
+        await noteBackupDone(downloaded)
+        setDone(true)
+        setDownloaded(null)
+      }}>فایل ذخیره شد</button>
+      <button className="mx-4 min-h-12" onClick={() => setDownloaded(null)}>دانلود نشد</button>
+    </section>
+  }
   if (done) {
     return (
       <section aria-label="بکاپ" role="status" className="mb-4 rounded-[22px] border-2 border-teal-600 bg-white p-4">

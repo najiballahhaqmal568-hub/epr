@@ -123,6 +123,7 @@ export type HistoricalGoodsLine = Omit<SaleLine, 'variantId'> & { variantId?: nu
 export type LenderAction = 'cashRepayment' | 'cashLoan' | 'goodsSettlement' | 'goodsCredit'
 
 export interface Sale extends Synced {
+  cashPostingUuid?: string
   goodsReceiptChild?: CustomerGoodsReceiptChild
   goodsReceiptLines?: CustomerGoodsReceiptSaleLine[]
   cancelledReason?: string
@@ -455,6 +456,10 @@ export interface ReturnLine {
 }
 
 export interface ReturnDoc extends Synced {
+  refundPostingUuid?: string
+  saleClaim?: boolean
+  exchangeClaim?: boolean
+  conflictReason?: string
   id?: number
   date: number
   kind: 'customer' | 'supplier'
@@ -564,6 +569,7 @@ export const db = new Dexie('shoeErp') as Dexie & {
   photoIndex: EntityTable<PhotoIndexRow, 'productId'>
   settings: Dexie.Table<Setting, string>
   outbox: EntityTable<OutboxRow, 'id'>
+  recoveryCopies: EntityTable<{ id?: number; shopId: string; savedAt: number; json: string }, 'id'>
   syncState: Dexie.Table<SyncStateRow, string>
 }
 
@@ -749,6 +755,25 @@ db.version(7).stores({
   photoIndex: 'productId'
 })
 
+// Indexed outbox flag is independent of the device clock. Old rows without
+// the flag keep their previous cursor semantics until next edited.
+db.version(8).stores({
+  products: '++id, name, createdAt, uuid, localUpdatedAt, uploadDirty',
+  variants: '++id, productId, size, uuid, localUpdatedAt, uploadDirty, stockQty',
+  customers: '++id, name, uuid, localUpdatedAt, uploadDirty',
+  suppliers: '++id, name, uuid, localUpdatedAt, uploadDirty',
+  sales: '++id, date, customerId, uuid, localUpdatedAt, uploadDirty',
+  purchases: '++id, date, supplierId, uuid, localUpdatedAt, uploadDirty',
+  payments: '++id, date, [partyType+partyId], uuid, localUpdatedAt, uploadDirty',
+  expenseCategories: '++id, name, uuid, localUpdatedAt, uploadDirty',
+  expenses: '++id, date, categoryId, type, uuid, localUpdatedAt, uploadDirty',
+  cashMovements: '++id, date, type, uuid, localUpdatedAt, uploadDirty',
+  reconciliations: '++id, date, uuid, localUpdatedAt, uploadDirty',
+  adjustments: '++id, date, variantId, uuid, localUpdatedAt, uploadDirty',
+  returns: '++id, date, kind, uuid, localUpdatedAt, uploadDirty, conflictReason',
+  recoveryCopies: '++id, shopId'
+})
+
 db.on('populate', async (tx) => {
   for (const name of DEFAULT_EXPENSE_CATEGORIES) {
     await tx.table('expenseCategories').add({ name, isDefault: true })
@@ -804,6 +829,7 @@ for (const t of SYNC_TABLES) {
     const remote = fromRemote(tx)
     guardReadOnly(remote)
     if (!obj.uuid) obj.uuid = newUuid()
+    obj.uploadDirty = remote ? 0 : 1
     obj.localUpdatedAt = remote ? 0 : Date.now()
     if (!remote && accessFlags.actor && obj.by === undefined && authored(t, obj)) obj.by = accessFlags.actor
   })
@@ -812,11 +838,18 @@ for (const t of SYNC_TABLES) {
     guardReadOnly(remote)
     // اثر یک سند رسیده فقط عدد مشتق را می‌نویسد (موجودی، قرض، قیمت تمام‌شده) — مُهر «هنوز فرستاده نشده» ردیف
     // را پاک نمی‌کند؛ ورنه قیمتی که همان لحظه در این موبایل نوشته شد هرگز فرستاده نمی‌شد
-    if (remote && Object.keys(mods as object).every((k) => DERIVED_FIELDS.has(k))) return undefined
-    if (remote) return { ...(mods as object), localUpdatedAt: 0 }
+    const fields = Object.keys(mods as object)
+    if (remote && fields.every(k => DERIVED_FIELDS.has(k))) return undefined
+    // Posting a document must never queue a stale catalog or customer profile.
+    if (!remote && ((t === 'variants' && fields.every(k => k === 'stockQty')) ||
+        ((t === 'customers' || t === 'suppliers') && obj.kind !== 'partner' && fields.every(k => k === 'balance')))) return undefined
+    // Dexie can include cloned arrays in the diff for a metadata-only modify.
+    // An acknowledgement must keep the original timestamp for backup reminders.
+    if (remote && (mods as { uploadDirty?: number }).uploadDirty === 0) return undefined
+    if (remote) return { ...(mods as object), localUpdatedAt: 0, uploadDirty: 0 }
     const deleting = (mods as Record<string, unknown>).deleted === true && !obj.deleted && accessFlags.actor && authored(t, obj)
     // Two edits within a millisecond must not share an upload acknowledgement.
     const localUpdatedAt = Math.max(Date.now(), Number(obj.localUpdatedAt ?? 0) + 1)
-    return { ...(mods as object), localUpdatedAt, ...(deleting ? { deletedBy: accessFlags.actor, deletedAt: Date.now() } : {}) }
+    return { ...(mods as object), uploadDirty: 1, localUpdatedAt, ...(deleting ? { deletedBy: accessFlags.actor, deletedAt: Date.now() } : {}) }
   })
 }

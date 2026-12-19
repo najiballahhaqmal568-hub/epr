@@ -44,6 +44,13 @@ export async function readBackupNudge(now = Date.now()): Promise<BackupNudge | n
   for (const table of DOC_TABLES) {
     changes += lastBackupAt <= 0 ? await db.table(table).count() : await db.table(table).where('localUpdatedAt').above(lastBackupAt).count()
   }
+  // Cash and stock movements often duplicate a counted document. Also
+  // protect opening balances and stock-only shops without double-counting.
+  if (!changes) {
+    for (const table of ['adjustments', 'cashMovements', 'products', 'customers', 'suppliers'] as const) {
+      changes += lastBackupAt <= 0 ? await db.table(table).count() : await db.table(table).where('localUpdatedAt').above(lastBackupAt).count()
+    }
+  }
   return backupNudge({ lastBackupAt, snoozedUntil, now, changes })
 }
 
@@ -60,7 +67,7 @@ export async function snoozeBackupNudge(now = Date.now()): Promise<void> {
   await db.settings.put({ key: 'backupSnoozeUntil', value: addCalendarDays(startOfDay(now), 1) })
 }
 
-/** فایل بکاپ را می‌سازد و دانلود می‌کند؛ فقط بعد از موفقیت «بکاپ گرفته شد» ثبت می‌شود */
+/** Browser clicks cannot prove a file was saved. The UI asks after download. */
 export async function downloadBackupNow(): Promise<string> {
   const json = await exportBackup()
   const filename = `shoe-erp-backup-${new Date().toISOString().slice(0, 10)}.json`
@@ -70,6 +77,5 @@ export async function downloadBackupNow(): Promise<string> {
   a.download = filename
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
-  await noteBackupDone()
   return filename
 }

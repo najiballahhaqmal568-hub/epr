@@ -77,6 +77,7 @@ export function LandingCostModal({ onClose }: { onClose: () => void }) {
     <Modal title="ثبت مصارف رسیدن" onClose={onClose}>
       <p className="mb-2 text-xs text-slate-500">
         بعد از تحویل جنس، وقتی کرایه و حمالی و کمیشن معلوم شد، خریدهای همان حمل را انتخاب کنید و مجموع مصارف را بنویسید.
+        سهم جوړه‌های فروخته‌شده در مفاد فروش‌های قبلی هم حساب می‌شود.
       </p>
       <p className="mb-1 text-sm font-bold text-slate-700">خریدهای این حمل ({fmtNum(picked.length)} انتخاب‌شده)</p>
       <div className="mb-3 max-h-60 overflow-y-auto">
