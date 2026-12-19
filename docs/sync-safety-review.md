@@ -215,3 +215,29 @@ every client and acknowledge compatibility separately on each device. Edit a
 given receipt on only one device at a time and wait for sync before correcting or
 cancelling it. After receipt records exist, do not use an older client that does
 not understand their markers.
+
+## Counts, refunds and interrupted uploads
+
+Run `node tests/audit/conflicts.mjs` with Chrome available through
+`CHROMIUM_PATH`. The test uses three isolated profiles and a local simulated
+transport. It checks both upload orders for count and expense conflicts,
+a fresh download, backup rejection, and retries after interrupted writes.
+
+- Two different stock or till adjustments against the same starting records
+  are held together. The app keeps their evidence, reverses the disputed
+  effects, and shows a warning. Count the affected item or till again on one
+  updated device after sync. Saving the original quantity also clears the
+  warning. The original evidence remains in the backup.
+- A competing expense cancellation and correction reverse the original cash
+  once. The corrected expense remains active.
+- Safe Merge rejects a new duplicate refund conflict inside the import
+  transaction. Keep both files and compare receipts. Cancelling an accepted
+  refund keeps known competing claims on hold across new installations.
+- Uploads send cash after documents. New refund and sale cancellation records
+  carry cash identifiers so another client can reconstruct missing postings
+  once, even if the cash upload stops. Retry interrupted sync on the source.
+
+Refresh all devices before relying on these checks. Older records may lack
+the links needed for reconstruction. Counts made against different starting
+records can still need manual reconciliation. No server transaction covers
+an entire multi-table sync.

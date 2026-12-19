@@ -2,6 +2,8 @@ import { applyRebuiltCosts, historicalCostRevision, landedUnitCost, weightedCost
 import { hasShopRecords, mergeShopRecords } from './backupMerge'
 import { applyDocument, effectsOf } from './effects'
 import { GOODS_RECEIPT_ERROR } from './customerGoodsReceiptTypes'
+import { reviewCounts, unresolved } from './countConflicts'
+import { reviewRefunds } from './refundConflicts'
 import { validateBackup } from './backupValidation'
 import { validateDirectBackup } from './directTradeBackup'
 import { validateCustomerGoodsReceiptBackup, validateCustomerGoodsReceiptConflictEvidence } from './customerGoodsReceiptBackup'
@@ -307,18 +309,22 @@ export async function deleteSale(saleId: number): Promise<void> {
         const c = await db.customers.get(r.partyId)
         if (c) await db.customers.update(r.partyId, { balance: c.balance + r.amount })
       }
-      await db.returns.update(r.id!, { deleted: true })
+      await db.returns.update(r.id!, { deleted: true, refundReversal: refunds.includes(r)
+        ? { uuid: correctionUuid('cancel:refund:' + r.uuid), date: Date.now() } : undefined })
     }
     // پول در همان جایی برمی‌گردد که آمده بود
     // در تسویهٔ جفت‌شده، پول مازاد به سند Payment وصل است و همان بالا برگشت.
-    if (cash !== 0 && !linkedPayment) {
+    const cancellationPosting = cash !== 0 && !linkedPayment
+      ? { uuid: correctionUuid('cancel:sale:' + sale.uuid), date: Date.now(), box }
+      : undefined
+    if (cancellationPosting) {
       // حذفِ اصلاحی است — حتی اگر پول کم شود باید ثبت گردد
       await movement(
-        { date: Date.now(), type: 'sale', uuid: correctionUuid('cancel:sale:' + sale.uuid), refId: saleId, amount: -cash, box, note: 'حذف فروش' },
+        { ...cancellationPosting, type: 'sale', refId: saleId, amount: -cash, note: 'حذف فروش' },
         { allowNegative: true }
       )
     }
-    await db.sales.update(saleId, { deleted: true })
+    await db.sales.update(saleId, { deleted: true, cancellationPosting })
     // حذف یک سند، تاریخچه را عوض می‌کند و میانگین قیمت به ترتیب رویدادها بند است.
     // پس قیمت دوباره از روی اسنادِ باقی‌مانده ساخته می‌شود تا موبایل دوم هم به
     // همان عدد برسد.
@@ -2516,7 +2522,7 @@ export async function deleteExpense(expenseId: number): Promise<void> {
       const box = await documentBox(e.box, expenseId, (m) => m.type === EXPENSE_MOVE[e.type] && m.date === e.date && m.amount === -cashPaid)
       await movement({
         date: Date.now(),
-        uuid: correctionUuid('cancel:expense:' + e.uuid),
+        uuid: correctionUuid('expense-reverse-cash:' + e.uuid),
         type: EXPENSE_MOVE[e.type],
         refId: expenseId,
         amount: cashPaid,
@@ -2885,14 +2891,19 @@ export async function cancelCustomerReturn(retId: number, reason: string): Promi
         }
         await db.variants.update(line.variantId, { stockQty: v.stockQty - line.qty })
       }
-      if (ret.settlement === 'cashRefund' && ret.amount > 0) {
-        // پول مرجوعی‌شده به صندوق برمی‌گردد
-        await movement({ date: Date.now(), type: 'refund', uuid: correctionUuid('cancel:refund:' + ret.uuid), refId: retId, amount: ret.amount, note: `ابطال مرجوعی — ${ret.partyName}` })
+      const refundReversal = ret.settlement === 'cashRefund' && ret.amount > 0
+        ? { uuid: correctionUuid('cancel:refund:' + ret.uuid), date: Date.now() }
+        : undefined
+      if (refundReversal) {
+        await movement({ ...refundReversal, type: 'refund', refId: retId, amount: ret.amount, note: `ابطال مرجوعی — ${ret.partyName}` })
       } else if (ret.settlement === 'reduceDebt' && ret.amount > 0 && ret.partyId) {
         const c = await db.customers.get(ret.partyId)
         if (c) await db.customers.update(ret.partyId, { balance: c.balance + ret.amount })
       }
-    await db.returns.update(retId, { deleted: true, cancelledReason: reason.trim(), cancelledAt: Date.now() })
+      const heldClaimUuids = ret.refId == null ? [] : (await db.returns.where('kind').equals('customer')
+        .filter(r => r.refId === ret.refId && !!r.conflictReason).toArray()).flatMap(r => r.uuid ? [r.uuid] : [])
+      await db.returns.update(retId, { deleted: true, cancelledReason: reason.trim(), cancelledAt: Date.now(),
+        refundReversal, heldClaimUuids })
     // حذف سند، ترتیب میانگین قیمت را عوض می‌کند — دوباره از روی اسناد ساخته شود
     await applyRebuiltCosts()
   })
@@ -3144,18 +3155,19 @@ export async function applyStocktake(entries: { variantId: number; counted: numb
       const v = await db.variants.get(e.variantId)
       if (!v || v.deleted) continue
       const diff = e.counted - v.stockQty
-      if (diff === 0) {
+      const history = await db.adjustments.where('variantId').equals(v.id!).toArray()
+      const clears = unresolved(history).map(r => r.uuid!).sort()
+      if (diff === 0 && !clears.length) {
         matched++
         continue
       }
       const p = await db.products.get(v.productId)
-      // Include previous counts so the same change after replenishment is distinct.
-      const history = await db.adjustments.where('variantId').equals(v.id!).toArray()
       const baseline = history.map(a => [a.uuid, a.qtyChange, !!a.deleted]).sort()
+      const basis = correctionUuid(JSON.stringify(['stocktake', v.uuid, baseline, v.stockQty]))
       const uuid = correctionUuid(JSON.stringify(['stocktake', v.uuid, baseline, v.stockQty, e.counted]))
       await db.variants.update(v.id!, { stockQty: e.counted })
       await db.adjustments.add({
-        uuid,
+        uuid, countEvidence: { basis, counted: e.counted, clears },
         date: Date.now(),
         variantId: v.id!,
         productName: p?.name ?? '',
@@ -3165,7 +3177,8 @@ export async function applyStocktake(entries: { variantId: number; counted: numb
         reason: 'correction',
         note: stamp
       })
-      fixed++
+      if (diff === 0) matched++
+      else fixed++
       valueDiff += diff * v.purchasePrice
     }
     return { matched, fixed, valueDiff }
@@ -3191,30 +3204,40 @@ export async function reconcile(counted: number, note?: string, shortage?: Short
   counted = afn(counted)
   return db.transaction(
     'rw',
-    [db.cashMovements, db.reconciliations, db.expenses, db.expenseCategories, db.customers, db.payments],
+    [db.cashMovements, db.reconciliations, db.expenses, db.expenseCategories, db.customers, db.payments, db.syncState, db.settings],
     async () => {
       const all = await db.cashMovements.filter((m) => !m.deleted && boxOf(m) === box).toArray()
       const expected = all.reduce((s, m) => s + m.amount, 0)
       const difference = counted - expected
-      // A count describes one shared ledger state. Never derive a global ID
-      // from a bare amount when no shop-scoped transaction exists yet.
+      const previous = await db.reconciliations.filter(r => r.box === box && !!r.countEvidence).toArray()
+      const clears = unresolved(previous).map(r => r.uuid!).sort()
       const baseline = all.map(m => [m.uuid, m.amount]).sort()
-      const countUuid = difference !== 0 && all.length ? correctionUuid(JSON.stringify(['count', box, baseline, counted])) : newUuid()
+      const shop = (await db.syncState.get('cloudShopId'))?.value ??
+        ((await db.settings.get('cachedProfile'))?.value as { shop_id?: string } | undefined)?.shop_id
+      // The first count has no cash UUID. Scope its ID to the shop, never
+      // derive a global cloud UUID from an amount and a box name alone.
+      const basis = correctionUuid(JSON.stringify(['till', box, baseline, previous.map(r => r.uuid).sort()]))
+      const method = difference >= 0 ? 'adjust' : shortage?.mode ?? 'adjust'
+      const debtor = method === 'debt' && shortage?.mode === 'debt' ? (await db.customers.get(shortage.customerId))?.uuid : null
+      const countUuid = (all.length || shop) && (difference || clears.length)
+        ? correctionUuid(JSON.stringify(['count', all.length ? null : shop, basis, counted, method, debtor]))
+        : newUuid()
+      const countEvidence = difference || clears.length ? { basis, counted, clears } : undefined
       const cashUuid = correctionUuid('count-cash:' + countUuid)
       if (difference < 0 && shortage?.mode === 'expense') {
         const cat = await db.expenseCategories.filter((c) => !c.deleted && c.name === 'کسر صندوق').first()
         const catId = cat?.id ?? ((await db.expenseCategories.add({ name: 'کسر صندوق' })) as number)
         // مصرف جای خودش را نگه می‌دارد و به حرکت صندوقش وصل است، تا حذف یا اصلاحش پول را به همان جا برگرداند
         const now = Date.now()
-        const expenseId = (await db.expenses.add({ uuid: correctionUuid('count-expense:' + countUuid), date: now, categoryId: catId, categoryName: 'کسر صندوق', amount: -difference, cashPaid: -difference, creditAmount: 0, box, note, type: 'business' })) as number
-        await movement({ uuid: cashUuid, date: now, type: 'expense', refId: expenseId, amount: difference, box, note: `کسر صندوق — ${box}` })
+        const expenseId = (await db.expenses.add({ uuid: correctionUuid('count-expense:' + countUuid), countParent: countUuid, date: now, categoryId: catId, categoryName: 'کسر صندوق', amount: -difference, cashPaid: -difference, creditAmount: 0, box, note, type: 'business' })) as number
+        await movement({ uuid: cashUuid, countParent: countUuid, date: now, type: 'expense', refId: expenseId, amount: difference, box, note: `کسر صندوق — ${box}` })
       } else if (difference < 0 && shortage?.mode === 'debt') {
-        await movement({ uuid: cashUuid, date: Date.now(), type: 'openingSet', amount: difference, box, note: `کسر صندوق — به حساب ${shortage.customerName}` })
+        await movement({ uuid: cashUuid, countParent: countUuid, date: Date.now(), type: 'openingSet', amount: difference, box, note: `کسر صندوق — به حساب ${shortage.customerName}` })
         const c = await db.customers.get(shortage.customerId)
         if (c) await db.customers.update(shortage.customerId, { balance: c.balance - difference })
         await db.payments.add({
           date: Date.now(),
-          uuid: correctionUuid('count-debt:' + countUuid),
+          uuid: correctionUuid('count-debt:' + countUuid), countParent: countUuid,
           partyType: 'customer',
           partyId: shortage.customerId,
           partyName: shortage.customerName,
@@ -3222,9 +3245,9 @@ export async function reconcile(counted: number, note?: string, shortage?: Short
           note: 'کسر صندوق'
         })
       } else if (difference !== 0) {
-        await movement({ uuid: cashUuid, date: Date.now(), type: 'openingSet', amount: difference, box, note: `تصفیه ${box}` })
+        await movement({ uuid: cashUuid, countParent: countUuid, date: Date.now(), type: 'openingSet', amount: difference, box, note: `تصفیه ${box}` })
       }
-      return (await db.reconciliations.add({ uuid: countUuid, date: Date.now(), expected, counted, difference, note: note?.trim() ? `${box} — ${note.trim()}` : box })) as number
+      return (await db.reconciliations.add({ uuid: countUuid, box, countEvidence, date: Date.now(), expected, counted, difference, note: note?.trim() ? `${box} — ${note.trim()}` : box })) as number
     }
   )
 }
@@ -3315,6 +3338,8 @@ export async function importBackup(json: string, mode: BackupImportMode = 'merge
         if (await sync.hasPendingCloudRestore()) throw new Error('جایگزینی قبلی هنوز تمام نشده است؛ اول همان را تکمیل کنید.')
         if (await hasShopRecords()) {
           await mergeShopRecords(parsed.data, receiptConflicts, BACKUP_EXCLUDED_SETTINGS)
+          await reviewRefunds(true)
+          await reviewCounts(true)
           return
         }
       }
@@ -3364,6 +3389,8 @@ export async function importBackup(json: string, mode: BackupImportMode = 'merge
       for (const v of variants) {
         if (!v.sku) await db.variants.update(v.id!, { sku: makeSku(v.id!, v.size) })
       }
+      await reviewRefunds(true)
+      await reviewCounts(true)
     })
 
     if (mode === 'replace') {

@@ -38,7 +38,26 @@ export function validateBackup(version: unknown, data: Record<string, Row[]>, re
     if ((required || value != null) && !ids.get(table)?.has(value)) invalid(table)
   }
   const numeric = (value: unknown, name: string) => { if (!Number.isFinite(value)) invalid(name) }
+  const isId = (value: unknown) => typeof value === 'string' && value.trim().length > 0
+  const isIdList = (value: unknown) => Array.isArray(value) && value.every(isId)
   for (const table of SYNC_TABLES) for (const row of data[table] ?? []) {
+    if (row.countEvidence != null) {
+      const count = row.countEvidence as Row
+      if ((table !== 'adjustments' && table !== 'reconciliations') ||
+          !isId(count.basis) || !isIdList(count.clears) ||
+          !Number.isFinite(count.counted) || Number(count.counted) < 0) invalid(table)
+      if (table === 'adjustments' && !Number.isInteger(count.counted)) invalid(table)
+      if (table === 'reconciliations' && (row.counted !== count.counted || !isId(row.box))) invalid(table)
+    }
+    if (row.countHeld != null && (typeof row.countHeld !== 'boolean' || (row.countHeld && !row.deleted))) invalid(table)
+    if (row.countParent != null && !isId(row.countParent)) invalid(table)
+    if (row.heldClaimUuids != null && !isIdList(row.heldClaimUuids)) invalid(table)
+    for (const field of ['cancellationPosting', 'refundReversal']) {
+      const posting = row[field] as Row | undefined
+      if (posting == null) continue
+      if (!row.deleted || !uuids.get('cashMovements')?.has(posting.uuid) ||
+          !Number.isFinite(posting.date) || (field === 'cancellationPosting' && !isId(posting.box))) invalid('صندوق')
+    }
     if (table === 'variants') {
       link('products', row.productId, true)
       numeric(row.stockQty, table)

@@ -2,7 +2,16 @@ import Dexie, { type EntityTable, type Transaction } from 'dexie'
 import type { CustomerGoodsReceiptMeta, CustomerGoodsReceiptChild, CustomerGoodsReceiptSaleLine } from './lib/customerGoodsReceiptTypes'
 import type { DirectLine, DirectPaymentRef, DirectTradeMeta } from './lib/directTradeTypes'
 
+export interface CountEvidence {
+  basis: string
+  counted: number
+  clears?: string[]
+}
+
 interface Synced {
+  /** Links a count's financial entries to its reconciliation. */
+  countParent?: string
+  countHeld?: boolean
   /** شناسهٔ جهانی برای همگام‌سازی بین دستگاه‌ها */
   uuid?: string
   deleted?: boolean
@@ -124,6 +133,7 @@ export type LenderAction = 'cashRepayment' | 'cashLoan' | 'goodsSettlement' | 'g
 
 export interface Sale extends Synced {
   cashPostingUuid?: string
+  cancellationPosting?: { uuid: string; date: number; box: string }
   goodsReceiptChild?: CustomerGoodsReceiptChild
   goodsReceiptLines?: CustomerGoodsReceiptSaleLine[]
   cancelledReason?: string
@@ -412,6 +422,8 @@ export interface CashMovement extends Synced {
 }
 
 export interface Reconciliation extends Synced {
+  countEvidence?: CountEvidence
+  box?: string
   id?: number
   date: number
   expected: number
@@ -423,6 +435,7 @@ export interface Reconciliation extends Synced {
 export type AdjustReason = 'damaged' | 'lost' | 'correction' | 'returnDamaged' | 'purchaseReceived'
 
 export interface Adjustment extends Synced {
+  countEvidence?: CountEvidence
   goodsReceiptChild?: CustomerGoodsReceiptChild
   id?: number
   /** سند خرید مربوط، برای رسیدنِ خرید در راه و اصلاح/ابطال امن آن */
@@ -457,6 +470,9 @@ export interface ReturnLine {
 
 export interface ReturnDoc extends Synced {
   refundPostingUuid?: string
+  /** Cancelling one accepted return must not reactivate another device's held claim. */
+  heldClaimUuids?: string[]
+  refundReversal?: { uuid: string; date: number }
   saleClaim?: boolean
   exchangeClaim?: boolean
   conflictReason?: string

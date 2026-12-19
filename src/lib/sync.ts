@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { reviewCounts } from './countConflicts'
 import { reviewRefunds } from './refundConflicts'
 import { applyRebuiltCosts } from './costing'
 import { applyDocument, type DocTable } from './effects'
-import { db, newUuid, saleCashPaid, type Sale, writeAsRemote, SYNC_TABLES, type SyncTable } from '../db'
+import { db, newUuid, saleCashPaid, type Sale, type ReturnDoc, type CashMovement, writeAsRemote, SYNC_TABLES, type SyncTable } from '../db'
 import { getSupa, getProfile } from './supa'
 import { receiptReplayDecision } from './customerGoodsReceiptSync'
 import { RECEIPT_UUID } from './customerGoodsReceiptTypes'
@@ -578,6 +579,40 @@ async function pullTable(table: SyncTable, deviceId: string, generation: number)
   }
 }
 
+// A document can arrive before its cash row. Use the original posting UUID
+// inside the same local transaction. The later cash upsert updates this row.
+async function ensureCash(posting: CashMovement) {
+  if (!posting.uuid || !posting.amount || await db.cashMovements.where('uuid').equals(posting.uuid).first()) return
+  await db.cashMovements.add(posting)
+}
+
+async function applyLinkedCash(table: SyncTable, record: Record<string, unknown>, id: number) {
+  if (table === 'sales') {
+    const sale = record as unknown as Sale
+    const amount = saleCashPaid(sale)
+    if (sale.cashPostingUuid && amount > 0 && (!sale.deleted || sale.cancellationPosting)) {
+      await ensureCash({ uuid: sale.cashPostingUuid, type: 'sale', date: sale.date,
+        amount, refId: id, box: sale.cancellationPosting?.box ?? 'دکان', note: sale.customerName })
+    }
+    if (sale.deleted && sale.cancellationPosting && amount > 0) {
+      const { uuid, date, box } = sale.cancellationPosting
+      await ensureCash({ uuid, date, box, type: 'sale', amount: -amount, refId: id, note: 'حذف فروش' })
+    }
+  }
+  if (table === 'returns') {
+    const ret = record as unknown as ReturnDoc
+    if (ret.kind !== 'customer' || ret.settlement !== 'cashRefund' || ret.amount <= 0) return
+    if (ret.refundPostingUuid && (!ret.deleted || ret.refundReversal)) {
+      await ensureCash({ uuid: ret.refundPostingUuid, date: ret.date, type: 'refund',
+        amount: -ret.amount, box: 'دکان', note: 'مرجوعی: ' + ret.partyName })
+    }
+    if (ret.deleted && ret.refundReversal) {
+      const { uuid, date } = ret.refundReversal
+      await ensureCash({ uuid, date, type: 'refund', amount: ret.amount, refId: id, box: 'دکان', note: 'ابطال مرجوعی — ' + ret.partyName })
+    }
+  }
+}
+
 export async function applyRemoteRow(table: SyncTable, row: { uuid: string; deleted: boolean; data: Record<string, unknown> }) {
   const rec = await decodeRefs(table, row.data, !row.deleted)
   rec.uuid = row.uuid
@@ -588,6 +623,9 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
         (table === 'cashMovements' && rec.type === 'refund')) {
       // Durable across interrupted pages. Review after all linked rows arrive.
       await db.syncState.put({ key: 'reviewRefunds', value: true })
+    }
+    if (rec.countEvidence || rec.countParent) {
+      await db.syncState.put({ key: 'reviewCounts', value: true })
     }
     const oldMeta = existing?.directTrade as { uuid?: string; revision?: string; previousRevision?: string } | undefined
     const newMeta = rec.directTrade as { uuid?: string; revision?: string; previousRevision?: string } | undefined
@@ -627,16 +665,7 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
         delete rec.id
         const wasDeleted = Boolean(rec.deleted)
         const id = await db.table(table).add(rec)
-        // A network drop may leave the separate cash table one upload behind.
-        // The sale and its known posting are atomic locally and share the original UUID.
-        if (table === 'sales' && !wasDeleted && typeof rec.cashPostingUuid === 'string') {
-          const sale = rec as unknown as Sale
-          const amount = saleCashPaid(sale)
-          if (amount > 0 && !(await db.cashMovements.where('uuid').equals(rec.cashPostingUuid).first())) {
-            await db.cashMovements.add({ uuid: rec.cashPostingUuid, type: 'sale', date: sale.date,
-              amount, refId: Number(id), box: 'دکان', note: sale.customerName })
-          }
-        }
+        await applyLinkedCash(table, rec, Number(id))
         if (!wasDeleted) await applyDocEffects(table, rec, false)
         if (table === 'adjustments' && rec.goodsReceiptChild) {
           await rebuildReceiptAdjustmentCosts((rec.goodsReceiptChild as { receiptUuid: string }).receiptUuid)
@@ -651,6 +680,7 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
         // قیمت تمام‌شده از اسناد بازسازی می‌شود — نه با جمعِ تدریجی که با ops فرق داشت
         await applyRebuiltCosts()
       } else if (table === 'sales' || table === 'returns') {
+        await applyLinkedCash(table, rec, existing.id)
         // اصلاح قیمت خرید می‌تواند فقط unitCost فروش و مرجوعی وابسته را عوض کند.
         // اثر گدام/قرض را برمی‌گردانیم و نسخهٔ تازه را اعمال می‌کنیم؛ چون در
         // اصلاح قیمت این اثرها برابر اند، تعداد و حساب‌ها خالصاً صفر تغییر می‌کنند.
@@ -923,11 +953,15 @@ export async function syncNow(throwOnError = false): Promise<void> {
     const generation = await ensureGeneration(profile.shop_id)
     const deviceId = await getDeviceId()
     const mergeOnly = (await getState('restorePushMode')) === 'merge'
-    for (const t of SYNC_TABLES) await pushTable(t, profile.shop_id, deviceId, generation, mergeOnly)
+    // Upload and download document parents first. A failed return write
+    // must never publish its refund before the return exists.
+    const ordered: SyncTable[] = [...SYNC_TABLES.filter(t => t !== 'cashMovements'), 'cashMovements']
+    for (const t of ordered) await pushTable(t, profile.shop_id, deviceId, generation, mergeOnly)
     await db.syncState.delete('restorePushMode')
     await pushUnsentRows(profile.shop_id, deviceId, generation)
-    for (const t of SYNC_TABLES) await pullTable(t, deviceId, generation)
+    for (const t of ordered) await pullTable(t, deviceId, generation)
     if (await getState('reviewRefunds')) await reviewRefunds()
+    if (await getState('reviewCounts')) await reviewCounts()
     await repairMisplacedRefs(generation)
     const lastSync = Date.now()
     await setState('lastSuccessfulSync', lastSync)
