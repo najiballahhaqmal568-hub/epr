@@ -29,7 +29,7 @@ export type LedgerSaleCancellationPreview = Awaited<ReturnType<typeof ledgerSale
 export async function cancelLedgerSale(saleId: number, customerId: number, reason: string, preview: LedgerSaleCancellationPreview) {
   if (accessFlags.readOnly) throw new Error('حساب شما فقط اجازهٔ مشاهده دارد.')
   if (!reason.trim()) throw new Error('دلیل ابطال را وارد کنید.')
-  await db.transaction('rw', [db.sales, db.payments, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns], async () => {
+  await db.transaction('rw', [db.sales, db.payments, db.products, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns], async () => {
     const latest = await ledgerSaleCancellationPreview(saleId, customerId)
     if (JSON.stringify(latest) !== JSON.stringify(preview)) throw new Error('اطلاعات تغییر کرده است؛ اثر تازه را بررسی و دوباره تأیید کنید.')
     if (accessFlags.readOnly) throw new Error('حساب شما فقط اجازهٔ مشاهده دارد.')

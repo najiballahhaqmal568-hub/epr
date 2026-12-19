@@ -471,6 +471,8 @@ export interface ReturnDoc extends Synced {
    * از مفاد مرجوعی کم می‌شود تا مفاد با پولِ واقعاً برگشته یکی بماند.
    */
   discount?: number
+  /** سهم تخفیف فاکتور، جدا از مبلغ اضافی که دکان نگه داشت */
+  invoiceDiscount?: number
   /** نوع فروشِ اصلی — تا مرجوعی از مفاد عمده یا پرچون کم شود */
   saleType?: 'retail' | 'wholesale'
   /** وقتی برگشت ابطال شده باشد: دلیل و وقتش — سند برای رد حساب می‌ماند */
@@ -813,6 +815,8 @@ for (const t of SYNC_TABLES) {
     if (remote && Object.keys(mods as object).every((k) => DERIVED_FIELDS.has(k))) return undefined
     if (remote) return { ...(mods as object), localUpdatedAt: 0 }
     const deleting = (mods as Record<string, unknown>).deleted === true && !obj.deleted && accessFlags.actor && authored(t, obj)
-    return { ...(mods as object), localUpdatedAt: Date.now(), ...(deleting ? { deletedBy: accessFlags.actor, deletedAt: Date.now() } : {}) }
+    // Two edits within a millisecond must not share an upload acknowledgement.
+    const localUpdatedAt = Math.max(Date.now(), Number(obj.localUpdatedAt ?? 0) + 1)
+    return { ...(mods as object), localUpdatedAt, ...(deleting ? { deletedBy: accessFlags.actor, deletedAt: Date.now() } : {}) }
   })
 }

@@ -48,13 +48,29 @@ uploads and downloads finish. It survives reload and is cleared with the
 existing sync state during restore/shop changes. It is not proof that a
 second device has received the data.
 
-Pending count uses the existing local timestamp/upload-cursor protocol and
-indexed counts, including deleted records and excluding remote-applied rows
-(timestamp zero). It counts records, not business transactions. The upload
-scan's millisecond is included conservatively; an already sent boundary row
-may remain counted until the next successful cycle. This is not a per-record
-server receipt ledger and does not fix clock rollback or other limitations
-of the existing timestamp protocol. Unknown/loading is never displayed as zero.
+Pending count and upload selection share the same timestamp index. Within the
+60-second overlap, the client remembers the exact local revisions accepted by
+the server in `pushAck:<table>`. A second local edit in the same millisecond
+advances the revision. Remote-applied rows have timestamp zero. These are
+record counts. Unknown/loading is never displayed as zero. This prevents idle
+re-uploads. It cannot arbitrate two deliberate concurrent edits or a device
+clock that moves backwards beyond the overlap.
+
+## Safe merge and shop record regressions
+
+On a populated phone, Safe Merge keeps existing UUIDs, including tombstones,
+and maps incoming references to local IDs inside one transaction. Missing
+backup rows are uploaded insert-only, separately from pending local changes.
+An old backup without stable IDs can still initialize an empty installation.
+Merging such a backup into an existing shop is rejected instead of guessing
+which records match. Authoritative replacement remains a separate operation.
+
+Run `node tests/shop-records-regression.mjs` from the repository root. It uses
+loopback only and two isolated browser profiles. It tests unsent sales, repeat
+imports with different IDs, rollback, stale uploads, edits during upload,
+receipt replay, lender field removal, stock reversals, refunds and profit.
+Update all devices together. Older clients still assign random receipt IDs
+and can resend stale edits. No historical transactions are silently rewritten.
 
 `syncNow(true)` rejects offline, signed-out, unconfigured, and busy attempts.
 The run lock is acquired before async authentication; automatic callers still

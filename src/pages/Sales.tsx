@@ -92,10 +92,11 @@ export default function Sales({ isStaff, openNew = false, pending = false, onPen
     if (im && im.linkedReturns > 0) {
       msg += `\n\n⚠️ ${im.linkedReturns} برگشت متصل به این فروش هم همراه آن حذف می‌شود و اثرش بر گدام، صندوق و قرض برعکس می‌گردد.`
     }
-    if (im && im.paid > 0) {
-      msg += `\n\nپول ${fmtMoney(im.paid)} از «${im.box}» پس می‌رود: ${fmtMoney(im.before)} ← ${fmtMoney(im.after)}`
-      if (im.after < 0) {
-        msg += '\n\n⚠️ با این کار پول «' + im.box + '» منفی می‌شود! اگر آن پول را قبلاً خرج کرده‌اید، بهتر است به‌جای حذف، «مرجوعی» ثبت کنید.'
+    for (const { box, before, after } of im?.boxes ?? []) {
+      if (before === after && !im?.paid) continue
+      msg += `\n\nموجودی «${box}» پس از حذف و برگشت‌های متصل از ${fmtMoney(before)} به ${fmtMoney(after)} می‌رسد.`
+      if (after < 0 && after < before) {
+        msg += '\n\n⚠️ با این کار پول «' + box + '» منفی می‌شود! اگر آن پول را قبلاً خرج کرده‌اید، بهتر است به‌جای حذف، «مرجوعی» ثبت کنید.'
       }
     }
     if (!confirm(msg)) return

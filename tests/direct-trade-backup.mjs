@@ -73,10 +73,17 @@ try {
     partial.data.purchases = partial.data.purchases.filter(row => !row.directTrade)
     await importBackup(JSON.stringify(partial), 'merge')
     stopSync()
+    // Merging an older snapshot cannot remove the purchase already on this phone.
+    equal((await loadDirectTrade(uuid)).status, 'ready')
+    // A fresh phone with only the interrupted snapshot must still show the orphan.
+    await db.delete()
+    await db.open()
+    await importBackup(JSON.stringify(partial), 'merge')
+    stopSync()
     equal((await loadDirectTrade(uuid)).status, 'incomplete')
-    return { passed: 11 }
+    return { passed: 12 }
   })
-  assert.equal(result.passed, 11)
+  assert.equal(result.passed, 12)
   console.log('PASS: direct backup gate exclusion, eight malformed snapshots rejected atomically, accounting/UUID roundtrip and orphan preservation')
 } finally {
   await browser?.close()

@@ -50,9 +50,7 @@ export function useSyncStatus(): SyncStatus {
     let pending = 0
     for (const table of SYNC_TABLES) {
       const cursor = Number(values.get(`push:${table}`) ?? 0)
-      // Count records, not transactions. Include the scan's millisecond boundary
-      // conservatively: a local commit may finish after the upload scan.
-      pending += await db.table(table).where('localUpdatedAt').aboveOrEqual(Math.max(1, cursor)).count()
+      pending += await pendingRows(table, cursor, values.get(`pushAck:${table}`) as UploadAck | undefined).count()
     }
     const saved = values.get('lastSuccessfulSync')
     return { pending, lastSync: typeof saved === 'number' && Number.isFinite(saved) ? saved : null,
@@ -112,6 +110,12 @@ export async function encodeRefs(table: SyncTable, rec: Record<string, unknown>)
   const out = { ...rec }
   delete out.id
   delete out.localUpdatedAt
+  // JSON omits undefined. Send explicit clears so patching a lender on a
+  // second phone cannot retain a removed number or note.
+  if (table === 'suppliers' && out.kind === 'lender') {
+    out.phone ??= null
+    out.note ??= null
+  }
   const enc = async (field: string, refTable: SyncTable, target: string) => {
     const v = out[field]
     if (typeof v === 'number') out[target] = (await idMap(refTable)).get(v) ?? null
@@ -232,6 +236,10 @@ const notArrived = (refTable: SyncTable) =>
  */
 export async function decodeRefs(table: SyncTable, rec: Record<string, unknown>, strict = true): Promise<Record<string, unknown>> {
   const out = { ...rec }
+  if (table === 'suppliers' && out.kind === 'lender') {
+    if (out.phone === null) out.phone = undefined
+    if (out.note === null) out.note = undefined
+  }
   const dec = async (target: string, refTable: SyncTable, field: string) => {
     const u = out[target]
     if (typeof u === 'string') {
@@ -377,6 +385,17 @@ async function rebuildReceiptAdjustmentCosts(receiptUuid: string): Promise<void>
   await applyRebuiltCosts()
 }
 
+// Keep a bounded window of exact acknowledged revisions. A scan can miss
+// a transaction still committing, but must never resend an unchanged row
+// over a newer remote edit. A legacy cursor has no revision information.
+const OVERLAP = 60_000
+type UploadAck = Record<string, number>
+function pendingRows(table: SyncTable, cursor: number, ack?: UploadAck) {
+  const lower = ack ? cursor - OVERLAP : cursor
+  return db.table(table).where('localUpdatedAt').aboveOrEqual(Math.max(1, lower))
+    .filter(row => !ack || ack[row.uuid] !== row.localUpdatedAt)
+}
+
 async function pushTable(
   table: SyncTable,
   shopId: string,
@@ -384,36 +403,46 @@ async function pushTable(
   generation: number,
   mergeOnly: boolean
 ): Promise<number> {
-  // پنجرهٔ اطمینان: سندی که مُهرش کمی قبل از شروع اسکن است ممکن است بعد از اسکن
-  // commit شده باشد (تراکنش Dexie) — ۶۰ ثانیه همپوشانی این مسابقه را کور می‌کند.
-  // فرستادن دوباره با uuid بی‌ضرر است (upsert).
-  const OVERLAP = 60_000
   const supa = (await getSupa())!
   const cursor = ((await getState(`push:${table}`)) as number | undefined) ?? 0
+  const ackKey = `pushAck:${table}`
+  const ack = await getState(ackKey) as UploadAck | undefined
+  const mergeKey = `mergeRows:${table}`
+  const merging = new Set((await getState(mergeKey) as string[] | undefined) ?? [])
   const scanStart = Date.now()
-  const rows = await db.table(table).where('localUpdatedAt').above(Math.max(0, cursor - OVERLAP)).toArray()
+  const rows = await pendingRows(table, cursor, ack).toArray()
   if (!rows.length) return 0
-  const payload = []
-  for (const r of rows) {
-    if (!r.uuid) continue
-    payload.push({
-      uuid: r.uuid,
-      shop_id: shopId,
-      generation,
-      device_id: deviceId,
-      deleted: Boolean(r.deleted),
-      data: await encodeRefs(table, r)
-    })
+  // A new installation of the acknowledgement protocol must not widen the
+  // previous cursor into a window full of already sent, untracked revisions.
+  const lower = Math.max(1, scanStart - OVERLAP)
+  const recent = new Map(Object.entries(ack ?? {}).filter(([,stamp]) => stamp >= lower))
+  if (!ack && cursor > lower) {
+    for (const row of await db.table(table).where('localUpdatedAt').between(lower, cursor).toArray()) {
+      recent.set(row.uuid, row.localUpdatedAt)
+    }
   }
-  const { error } = await supa.from(REMOTE[table]).upsert(payload, {
-    onConflict: 'uuid',
-    // Safe merge adds backup rows that are absent from the server, while the
-    // current server copy wins whenever the same uuid already exists.
-    ignoreDuplicates: mergeOnly
+  // Normal offline edits must not inherit the backup's insert-only policy.
+  for (const ignoreDuplicates of [true, false]) {
+    const batch = rows.filter(r => (mergeOnly || merging.has(r.uuid)) === ignoreDuplicates)
+    if (!batch.length) continue
+    const payload = []
+    for (const r of batch) {
+      if (!r.uuid) throw new Error(`شناسهٔ ردیف ${table} یافت نشد`)
+      payload.push({ uuid: r.uuid, shop_id: shopId, generation, device_id: deviceId,
+        deleted: Boolean(r.deleted), data: await encodeRefs(table, r) })
+    }
+    const { error } = await supa.from(REMOTE[table]).upsert(payload, { onConflict: 'uuid', ignoreDuplicates })
+    if (error) throw new Error(`${table}: ${error.message}`)
+    for (const r of batch) {
+      if (r.localUpdatedAt >= lower) recent.set(r.uuid, r.localUpdatedAt)
+    }
+  }
+  await db.transaction('rw', db.syncState, async () => {
+    await setState(`push:${table}`, scanStart)
+    await setState(ackKey, Object.fromEntries(recent))
+    if (merging.size) await db.syncState.delete(mergeKey)
   })
-  if (error) throw new Error(`${table}: ${error.message}`)
-  await setState(`push:${table}`, scanStart)
-  return payload.length
+  return rows.length
 }
 
 /**

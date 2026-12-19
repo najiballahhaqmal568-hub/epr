@@ -167,7 +167,7 @@ export function historicalCostRevision(
       if (revisedCost !== undefined && Math.abs((line.unitCost ?? 0) - revisedCost) > 0.005) {
         const oldCost = line.unitCost ?? 0
         line.unitCost = revisedCost
-        profitChange += (revisedCost - oldCost) * line.qty
+        if (line.restock !== false) profitChange += (revisedCost - oldCost) * line.qty
         changed = true
       }
     }

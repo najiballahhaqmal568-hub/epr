@@ -63,7 +63,7 @@ export default function Settings({
 
   async function restore(file: File, mode: BackupImportMode) {
     if (mode === 'merge') {
-      if (!confirm('ادغام امن: معلومات فعلی سرور پاک نمی‌شود؛ فقط موارد گمشدهٔ بکاپ اضافه می‌شود. ادامه می‌دهید؟')) return
+      if (!confirm('ادغام امن معلومات فعلی موبایل و سرور را نگه می‌دارد و فقط موارد گمشدهٔ بکاپ را اضافه می‌کند. ادامه می‌دهید؟')) return
     } else {
       const confirmed = confirm(
         'خطر: این بکاپ جای تمام معلومات فعلی سرور و همهٔ موبایل‌ها را می‌گیرد. یک بکاپ اضطراری هم خودکار دانلود می‌شود. برای ادامه «تأیید» را بزنید.'
@@ -138,7 +138,7 @@ export default function Settings({
           <Card>
             <p className="mb-1 font-bold text-slate-800">برگرداندن بکاپ</p>
             <p className="mb-3 text-sm text-slate-500">
-              حالت امن معلومات فعلی سرور را نگه می‌دارد و فقط موارد گمشدهٔ بکاپ را اضافه می‌کند.
+              حالت امن معلومات فعلی موبایل و سرور را نگه می‌دارد و فقط موارد گمشدهٔ بکاپ را اضافه می‌کند.
             </p>
             <button
               disabled={restoreBusy}

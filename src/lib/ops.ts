@@ -1,4 +1,5 @@
 import { applyRebuiltCosts, historicalCostRevision, landedUnitCost, weightedCost } from './costing'
+import { hasShopRecords, mergeShopRecords } from './backupMerge'
 import { applyDocument, effectsOf } from './effects'
 import { GOODS_RECEIPT_ERROR } from './customerGoodsReceiptTypes'
 import { validateDirectBackup } from './directTradeBackup'
@@ -230,33 +231,59 @@ export async function addSale(sale: Sale): Promise<number> {
   })
 }
 
+// A sold-out size (or the whole product) may have been archived since sale.
+// Restore the same identities, never a duplicate SKU, in the reversal transaction.
+async function restoreStockDestination(variantId: number): Promise<Variant> {
+  const variant = await db.variants.get(variantId)
+  if (!variant) throw new Error('سایز اصلی یافت نشد؛ اول گدام را بررسی کنید.')
+  const product = await db.products.get(variant.productId)
+  if (!product) throw new Error('جنس اصلی یافت نشد؛ اول گدام را بررسی کنید.')
+  if (product.deleted) await db.products.update(product.id!, { deleted: false })
+  if (variant.deleted) await db.variants.update(variantId, { deleted: false })
+  return variant
+}
+
+async function saleReversal(sale: Sale) {
+  const linkedPayment = sale.groupUuid
+    ? await db.payments.filter(p => !p.deleted && p.groupUuid === sale.groupUuid).first()
+    : undefined
+  const linkedReturns = await db.returns.filter(r => !r.deleted && r.kind === 'customer' && r.refId === sale.id).toArray()
+  const cash = linkedPayment ? paymentCashDelta(linkedPayment) : saleCashPaid(sale)
+  const box = linkedPayment
+    ? await documentBox(linkedPayment.box, linkedPayment.id, m => m.date === linkedPayment.date && m.amount === cash)
+    : await documentBox(undefined, sale.id, m => m.type === 'sale' && m.date === sale.date && m.amount === cash)
+  const refunds = linkedReturns.filter(r => r.settlement === 'cashRefund' && r.amount > 0)
+  return { linkedPayment, linkedReturns, cash, box, refunds }
+}
+
 /** حذف فروش: برگشت گدام + برگشت قرض + خروج نقد */
 export async function deleteSale(saleId: number): Promise<void> {
-  return db.transaction('rw', [db.sales, db.payments, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns], async () => {
+  return db.transaction('rw', [db.sales, db.payments, db.products, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns], async () => {
     const sale = await db.sales.get(saleId)
     if (!sale || sale.deleted) return
     assertOrdinarySale(sale)
     if (sale.uuid && await db.payments.filter((p) => !p.deleted && p.shipping?.saleUuid === sale.uuid).first()) {
       throw new Error('این فروش کرایهٔ بار دارد؛ ابتدا سند کرایه را بررسی کنید. مرجوعی جنس کرایه را خودکار پس نمی‌دهد.')
     }
+    const { linkedPayment, linkedReturns, cash, box, refunds } = await saleReversal(sale)
+    const incoming = quantitiesByVariant(sale.lines)
+    for (const r of linkedReturns) for (const line of r.lines) {
+      if (line.restock) incoming.set(line.variantId, (incoming.get(line.variantId) ?? 0) - line.qty)
+    }
+    for (const [id, qty] of incoming) if (qty > 0) await restoreStockDestination(id)
     await applyDocument('sales', sale, -1)
     // کفشِ قرض‌دهنده دو نیمه دارد: فروش برای گدام/مفاد و پرداخت برای حساب شخص.
     // حذف هر کدام باید نیمهٔ دیگر را هم برگرداند تا سند نیمه‌تمام نماند.
-    const linkedPayment = sale.groupUuid
-      ? await db.payments.filter((p) => !p.deleted && p.groupUuid === sale.groupUuid).first()
-      : undefined
     if (linkedPayment) {
       await applyDocument('payments', linkedPayment, -1)
-      const linkedCash = paymentCashDelta(linkedPayment)
-      if (linkedCash !== 0) {
-        const linkedBox = await documentBox(linkedPayment.box, linkedPayment.id, (m) => m.date === linkedPayment.date && m.amount === linkedCash)
+      if (cash !== 0) {
         await movement(
           {
             date: Date.now(),
             type: 'supplierPayment',
             refId: linkedPayment.id,
-            amount: -linkedCash,
-            box: linkedBox,
+            amount: -cash,
+            box,
             note: `حذف — ${linkedPayment.partyName}`
           },
           { allowNegative: true }
@@ -266,16 +293,13 @@ export async function deleteSale(saleId: number): Promise<void> {
     }
     // برگشت‌های متصل به همین فروش (مرجوعی/تبادله) هم باید همراه آن بروند
     // تا سند یتیم نماند و مفاد منفی بی‌صاحب در گزارش‌ها نمانَد.
-    const linkedReturns = await db.returns
-      .filter((r) => !r.deleted && r.kind === 'customer' && r.refId === saleId)
-      .toArray()
     for (const r of linkedReturns) {
       for (const line of r.lines) {
         if (!line.restock) continue
         const v = await db.variants.get(line.variantId)
         if (v) await db.variants.update(line.variantId, { stockQty: v.stockQty - line.qty })
       }
-      if (r.settlement === 'cashRefund' && r.amount > 0) {
+      if (refunds.includes(r)) {
         await movement({ date: Date.now(), type: 'refund', refId: r.id, amount: r.amount, note: `حذف فروش — برگشت مرجوعی ${r.partyName}` })
       } else if (r.settlement === 'reduceDebt' && r.amount > 0 && r.partyId) {
         const c = await db.customers.get(r.partyId)
@@ -284,13 +308,11 @@ export async function deleteSale(saleId: number): Promise<void> {
       await db.returns.update(r.id!, { deleted: true })
     }
     // پول در همان جایی برمی‌گردد که آمده بود
-    const cash = saleCashPaid(sale)
-    const saleBox = await documentBox(undefined, saleId, (m) => m.type === 'sale' && m.date === sale.date && m.amount === cash)
     // در تسویهٔ جفت‌شده، پول مازاد به سند Payment وصل است و همان بالا برگشت.
     if (cash !== 0 && !linkedPayment) {
       // حذفِ اصلاحی است — حتی اگر پول کم شود باید ثبت گردد
       await movement(
-        { date: Date.now(), type: 'sale', refId: saleId, amount: -cash, box: saleBox, note: 'حذف فروش' },
+        { date: Date.now(), type: 'sale', refId: saleId, amount: -cash, box, note: 'حذف فروش' },
         { allowNegative: true }
       )
     }
@@ -308,15 +330,18 @@ export async function deleteSale(saleId: number): Promise<void> {
  */
 export async function deleteSaleImpact(
   saleId: number
-): Promise<{ paid: number; box: string; before: number; after: number; linkedReturns: number } | null> {
+) {
   const sale = await db.sales.get(saleId)
   if (!sale || sale.deleted) return null
   assertOrdinarySale(sale)
-  const paid = saleCashPaid(sale)
-  const box = await documentBox(undefined, saleId, (m) => m.type === 'sale' && m.date === sale.date && m.amount === paid)
-  const before = await cashBalance(box)
-  const linkedReturns = await db.returns.filter((r) => !r.deleted && r.kind === 'customer' && r.refId === saleId).count()
-  return { paid, box, before, after: before - paid, linkedReturns }
+  const { cash, box, linkedReturns, refunds } = await saleReversal(sale)
+  const deltas = new Map([[box, -cash]])
+  for (const r of refunds) deltas.set(SHOP_BOX, (deltas.get(SHOP_BOX) ?? 0) + r.amount)
+  const boxes = await Promise.all([...deltas].map(async ([box, delta]) => {
+    const before = await cashBalance(box)
+    return { box, before, after: before + delta }
+  }))
+  return { ...boxes[0], paid: cash, linkedReturns: linkedReturns.length, boxes }
 }
 
 // قاعده‌های قیمت تمام‌شده در lib/costing.ts زندگی می‌کنند تا sync و integrity هم همان را ببینند
@@ -548,7 +573,10 @@ export async function receivePurchase(purchaseId: number): Promise<void> {
     const p = await db.purchases.get(purchaseId)
     if (!p || p.deleted || p.received !== false) return
     assertOrdinaryPurchase(p)
-    for (const line of p.lines) {
+    if (!p.uuid) throw new Error('شناسهٔ خرید یافت نشد؛ پیش از رسید، خرید را بررسی کنید.')
+    // The same purchase has the same ordered lines on both devices. Numeric
+    // purchase/variant IDs differ, and repeated sizes still need distinct rows.
+    for (const [index, line] of p.lines.entries()) {
       const v = await db.variants.get(line.variantId)
       if (!v || v.deleted) throw new Error('سایز این خرید یافت نشد؛ پیش از ثبت رسید، خرید را بررسی کنید')
       await db.variants.update(line.variantId, {
@@ -557,6 +585,7 @@ export async function receivePurchase(purchaseId: number): Promise<void> {
         lastPurchaseAt: Math.max(v.lastPurchaseAt ?? 0, Date.now())
       })
       await db.adjustments.add({
+        uuid: correctionUuid(`purchase-received:${p.uuid}:${index}`),
         refId: purchaseId,
         date: Date.now(),
         variantId: line.variantId,
@@ -1562,7 +1591,7 @@ export async function addPayment(payment: Payment): Promise<number> {
  * نوشته می‌شود — سند قدیم پاک نمی‌شود تا رد کار بماند.
  */
 export async function deletePayment(paymentId: number): Promise<void> {
-  return db.transaction('rw', [db.payments, db.sales, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns], async () => {
+  return db.transaction('rw', [db.payments, db.sales, db.products, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns], async () => {
     const p = await db.payments.get(paymentId)
     if (!p || p.deleted) return
     assertOrdinaryPayment(p)
@@ -1572,6 +1601,7 @@ export async function deletePayment(paymentId: number): Promise<void> {
       ? await db.sales.filter((s) => !s.deleted && s.groupUuid === p.groupUuid).first()
       : undefined
     if (linkedSale) {
+      for (const line of linkedSale.lines) await restoreStockDestination(line.variantId)
       await applyDocument('sales', linkedSale, -1)
       await db.sales.update(linkedSale.id!, { deleted: true })
     }
@@ -2737,6 +2767,7 @@ export async function addCustomerReturn(ret: ReturnDoc, opts: { exchange?: boole
       // هرچه از قیمت جوړه‌ها پس داده نشد (سهم تخفیف و هرچه دکان نگه داشت) روی سند می‌ماند،
       // تا مفاد مرجوعی همان پولی باشد که واقعاً برگشت
       const kept = checked.refund.gross - ret.amount
+      ret.invoiceDiscount = checked.refund.discount
       if (kept > 0) ret.discount = kept
       else delete ret.discount
     }
@@ -2866,15 +2897,14 @@ export async function cancelSupplierReturn(retId: number, reason: string): Promi
   if (!reason.trim()) throw new Error('دلیل ابطال را بنویسید')
   return db.transaction(
     'rw',
-    [db.returns, db.variants, db.suppliers, db.cashMovements, db.sales, db.purchases, db.adjustments],
+    [db.returns, db.products, db.variants, db.suppliers, db.cashMovements, db.sales, db.purchases, db.adjustments],
     async () => {
       const ret = await db.returns.get(retId)
       if (!ret || ret.deleted) throw new Error('سند مرجوعی یافت نشد')
       if (ret.kind !== 'supplier') throw new Error('این سند مرجوعیِ تأمین‌کننده نیست')
 
       for (const line of ret.lines) {
-        const v = await db.variants.get(line.variantId)
-        if (!v) throw new Error('جنس یافت نشد')
+        const v = await restoreStockDestination(line.variantId)
         await db.variants.update(line.variantId, { stockQty: v.stockQty + line.qty })
       }
       if (ret.settlement === 'reduceDebt' && ret.amount > 0 && ret.partyId) {
@@ -3219,6 +3249,13 @@ export async function importBackup(json: string, mode: BackupImportMode = 'merge
     ).filter((row): row is { key: string; value: unknown } => Boolean(row))
 
     await db.transaction('rw', [...TABLES.map((t) => db.table(t)), db.syncState], async () => {
+      if (mode === 'merge') {
+        if (await sync.hasPendingCloudRestore()) throw new Error('جایگزینی قبلی هنوز تمام نشده است؛ اول همان را تکمیل کنید.')
+        if (await hasShopRecords()) {
+          await mergeShopRecords(parsed.data, receiptConflicts, BACKUP_EXCLUDED_SETTINGS)
+          return
+        }
+      }
       for (const t of TABLES) {
         await db.table(t).clear()
         const rows = Array.isArray(parsed.data[t]) ? parsed.data[t] : []

@@ -63,7 +63,17 @@ export function returnRefund(sale: Sale, prior: ReturnDoc[], qtys: number[]): Re
   const before = prior.reduce((s, r) => s + valueOf(r.lines), 0)
   const saleDiscount = sale.discount ?? 0
   const shareUpTo = (v: number) => (saleGross > 0 ? Math.round((saleDiscount * Math.min(v, saleGross)) / saleGross) : 0)
-  const discount = shareUpTo(before + gross) - shareUpTo(before)
+  // After cancellation, surviving lines may have absorbed more or less than
+  // their rounded share. Keep any extra amount withheld by the shop separate.
+  const allocated = prior.reduce((sum, r) => {
+    const value = valueOf(r.lines)
+    // Legacy returns recorded the combined deduction. At most the rounded-up
+    // pro-rata share can have been invoice discount.
+    const ceiling = saleGross > 0 ? Math.ceil(saleDiscount * value / saleGross) : 0
+    return sum + (r.invoiceDiscount ?? Math.min(ceiling, Math.max(0, value - r.amount)))
+  }, 0)
+  const remaining = Math.max(0, sale.total - prior.reduce((sum, r) => sum + r.amount, 0))
+  const discount = Math.min(gross, Math.max(0, shareUpTo(before + gross) - allocated, gross - remaining))
   return { gross, discount, amount: gross - discount }
 }
 
@@ -86,7 +96,9 @@ export function checkReturn(sale: Sale, prior: ReturnDoc[], lines: ReturnLine[])
 
 /** مفادی که با مرجوعی مشتری پس گرفته می‌شود — سهم تخفیف قبلاً در مفاد فروش کم شده بود */
 export function returnProfit(r: ReturnDoc): number {
-  return r.lines.reduce((a, l) => a + (l.unitPrice - (l.unitCost ?? 0)) * l.qty, 0) - (r.discount ?? 0)
+  // A damaged pair has no inventory value to credit back against cost of sales.
+  // Older reports can omit restock. Only an explicit false records damage.
+  return r.lines.reduce((a, l) => a + (l.unitPrice - (l.restock === false ? 0 : l.unitCost ?? 0)) * l.qty, 0) - (r.discount ?? 0)
 }
 
 export interface OverReturnedSale {
