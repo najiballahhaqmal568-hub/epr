@@ -7,6 +7,7 @@ import { applyDocument, type DocTable } from './effects'
 import { db, newUuid, saleCashPaid, type Sale, type ReturnDoc, type CashMovement, writeAsRemote, SYNC_TABLES, type SyncTable } from '../db'
 import { getSupa, getProfile } from './supa'
 import { receiptReplayDecision } from './customerGoodsReceiptSync'
+import { stableUuid } from './stableUuid'
 import { RECEIPT_UUID } from './customerGoodsReceiptTypes'
 
 /** نام جدول‌ها در سرور (snake_case) */
@@ -403,6 +404,49 @@ function pendingRows(table: SyncTable, cursor: number, ack?: UploadAck) {
   return db.table(table).where('uploadDirty').equals(1)
     .or('localUpdatedAt').aboveOrEqual(Math.max(1, lower))
     .filter(row => row.uploadDirty === 1 || (row.uploadDirty == null && (!ack || ack[row.uuid] !== row.localUpdatedAt)))
+}
+
+// Each new local database starts with eight temporary categories. Never publish
+// those as new records when joining a shop that already has its own categories.
+async function prepareInitialCategories(shopId: string, generation: number) {
+  const key = 'initialExpenseCategories'
+  const seeds = await getState(key) as { id: number; uuid: string; localUpdatedAt: number }[] | undefined
+  if (!seeds) return
+  const supa = (await getSupa())!
+  const { data, error } = await supa.from(REMOTE.expenseCategories)
+    .select('uuid,deleted,data').eq('generation', generation).order('uuid', { ascending: true }).limit(1000)
+  if (error) throw new Error(`expenseCategories: ${error.message}`)
+  const existing = data ?? []
+  const tables = ['expenseCategories', 'expenses', 'syncState']
+  const prepare = async () => {
+    if (!(await getState(key))) return
+    const insertOnly = new Set((await getState('mergeRows:expenseCategories') as string[] | undefined) ?? [])
+    for (const seed of seeds) {
+      const row = await db.expenseCategories.get(seed.id)
+      // Recheck inside the transaction in case the user edited a default during the request.
+      if (!row?.isDefault || row.deleted || row.uuid !== seed.uuid || row.localUpdatedAt !== seed.localUpdatedAt) continue
+      if (!existing.length) {
+        // Two installations can both see an empty shop. Give each default one
+        // shop-specific identity and never overwrite the other device's edits.
+        const uuid = stableUuid(JSON.stringify(['expense-category', shopId, row.name]))
+        await db.expenseCategories.update(seed.id, { uuid })
+        insertOnly.add(uuid)
+        continue
+      }
+      const match = existing.find(r => !r.deleted && r.data?.isDefault && r.data.name === row.name)
+      if (match && !await db.expenseCategories.where('uuid').equals(match.uuid).count()) {
+        // Keep the numeric ID for offline expenses, but use the shop's UUID and daily settings.
+        await db.expenseCategories.update(seed.id, { ...match.data, id: seed.id, uuid: match.uuid, deleted: false })
+      } else if (!await db.expenses.where('categoryId').equals(seed.id).count()) {
+        // Do not resurrect a removed/renamed default or discard an offline expense's parent.
+        await db.expenseCategories.delete(seed.id)
+      }
+    }
+    if (insertOnly.size) await setState('mergeRows:expenseCategories', [...insertOnly])
+    await db.syncState.delete(key)
+  }
+  if (existing.length) await writeAsRemote(tables, prepare)
+  else await db.transaction('rw', tables, prepare)
 }
 
 async function pushTable(
@@ -1013,6 +1057,7 @@ export async function syncNow(throwOnError = false): Promise<void> {
     const profile = await getProfile()
     if (!profile) throw new Error('پروفایل یافت نشد')
     const generation = await ensureGeneration(profile.shop_id)
+    await prepareInitialCategories(profile.shop_id, generation)
     const deviceId = await getDeviceId()
     const mergeOnly = (await getState('restorePushMode')) === 'merge'
     // Upload and download document parents first. A failed return write

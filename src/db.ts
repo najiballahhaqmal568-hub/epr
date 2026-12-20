@@ -801,6 +801,12 @@ db.on('populate', async (tx) => {
   for (const name of DEFAULT_EXPENSE_CATEGORIES) {
     await tx.table('expenseCategories').add({ name, isDefault: true })
   }
+  // Only the original, untouched installation defaults may be replaced on first sync.
+  const seeds = await tx.table<ExpenseCategory>('expenseCategories').toArray()
+  await tx.table('syncState').put({
+    key: 'initialExpenseCategories',
+    value: seeds.map(({ id, uuid, localUpdatedAt }) => ({ id, uuid, localUpdatedAt }))
+  })
 })
 
 export function makeSku(id: number, size: string): string {

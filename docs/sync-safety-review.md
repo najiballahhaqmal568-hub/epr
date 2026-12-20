@@ -1,5 +1,19 @@
 # Sync safety review — 2026-09-07
 
+## First sync on a new installation
+
+Run `node tests/audit/categories.mjs` locally. A fresh database records the
+identities and revisions of its eight temporary expense categories. On first
+sync, untouched defaults adopt matching shop IDs and daily settings while
+keeping local numeric IDs for offline expenses. Unused placeholders missing
+from an existing category list are removed locally. In an empty shop the
+initial upload uses shop-specific UUIDs and insert-only writes so concurrent
+installations and retries share one set.
+
+This only applies to newly initialized databases. It leaves existing duplicate
+categories and historical expenses in place. Refresh all clients before adding
+another device. Older clients can still upload another set of defaults.
+
 ## Fixed: equal-timestamp page boundaries
 
 `syncNow` used to read at most 1,000 records per table, persist only the final
