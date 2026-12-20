@@ -101,6 +101,19 @@ export async function encodeRefs(table: SyncTable, rec: Record<string, unknown>)
   delete out.id
   delete out.localUpdatedAt
   delete out.uploadDirty
+  // A document may reach another device before the cash table is uploaded.
+  // Send the exact journal entries, without device-local IDs, in the same row.
+  delete out.linkedCash
+  if (hasCashLinks(table)) {
+    const links = [out.cashPostingUuid, out.cashReversalUuid].filter((id): id is string => typeof id === 'string')
+    if (links.length) {
+      out.linkedCash = await Promise.all(links.map(async uuid => {
+        const cash = await db.cashMovements.where('uuid').equals(uuid).first()
+        if (!cash) throw new Error('حرکت صندوق مربوط به سند یافت نشد')
+        return portableCash(cash)
+      }))
+    }
+  }
   // JSON omits undefined. Send explicit clears so patching a lender on a
   // second phone cannot retain a removed number or note.
   if (table === 'suppliers' && out.kind === 'lender') {
@@ -581,6 +594,45 @@ async function pullTable(table: SyncTable, deviceId: string, generation: number)
 
 // A document can arrive before its cash row. Use the original posting UUID
 // inside the same local transaction. The later cash upsert updates this row.
+function cashParentTable(type: string) {
+  if (type === 'purchase') return 'purchases'
+  if (['customerPayment', 'supplierPayment', 'loanIn', 'lenderCashLoan', 'loanRepay'].includes(type)) return 'payments'
+  if (['expense', 'homeExpense', 'personalExpense', 'withdrawal'].includes(type)) return 'expenses'
+  return undefined
+}
+
+function hasCashLinks(table: SyncTable) {
+  return table === 'expenses' || table === 'payments' || table === 'purchases' || table === 'reconciliations'
+}
+
+function portableCash(m: CashMovement): CashMovement {
+  const { uuid, date, amount, type, box, note, partnerName, drawAccountedByExpense, countParent, countHeld, by } = m
+  return { uuid, date, amount, type, box, note, partnerName, drawAccountedByExpense, countParent, countHeld, by, deleted: !!m.deleted }
+}
+
+// Only consume entries named by this document. Use the recipient's local ID
+// and the same stable cash UUID the ordinary cash download will later upsert.
+async function applyCashLinks(table: SyncTable, row: Record<string, unknown>, id: number) {
+  if (!hasCashLinks(table) || row.linkedCash == null) return
+  const links = new Set([row.cashPostingUuid, row.cashReversalUuid].filter(Boolean))
+  const entries = row.linkedCash
+  const invalid = () => new Error('پیوند حرکت صندوق با سند درست نیست')
+  if (!Array.isArray(entries) || links.size !== entries.length) throw invalid()
+  for (const entry of entries as CashMovement[]) {
+    if (!entry?.uuid || !links.delete(entry.uuid) || !Number.isSafeInteger(entry.amount) ||
+        !Number.isFinite(entry.date) || typeof entry.type !== 'string') throw invalid()
+    const parent = cashParentTable(entry.type)
+    if (entry.type === 'openingSet') {
+      if (!entry.countParent || entry.countParent !== (table === 'reconciliations' ? row.uuid : row.countParent)) throw invalid()
+    } else if (parent !== table) throw invalid()
+    const prior = await db.cashMovements.where('uuid').equals(entry.uuid).first()
+    if (prior?.countHeld) continue
+    const cash = { ...portableCash(entry), refId: entry.type === 'openingSet' ? undefined : id }
+    if (prior) await db.cashMovements.update(prior.id!, cash)
+    else await db.cashMovements.add(cash)
+  }
+}
+
 async function ensureCash(posting: CashMovement) {
   if (!posting.uuid || !posting.amount || await db.cashMovements.where('uuid').equals(posting.uuid).first()) return
   await db.cashMovements.add(posting)
@@ -615,6 +667,7 @@ async function applyLinkedCash(table: SyncTable, record: Record<string, unknown>
 
 export async function applyRemoteRow(table: SyncTable, row: { uuid: string; deleted: boolean; data: Record<string, unknown> }) {
   const rec = await decodeRefs(table, row.data, !row.deleted)
+  delete rec.linkedCash
   rec.uuid = row.uuid
   rec.deleted = row.deleted
   await writeAsRemote([...SYNC_TABLES, 'syncState'], async () => {
@@ -647,6 +700,7 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
       })
     }
     if (receiptDecision.keepExisting) return
+    if (existing) await applyCashLinks(table, row.data, existing.id)
     if (MASTERS.includes(table)) {
       if (existing) {
         // فیلدهای مشتقی (موجودی/قرض) محلی را نگه می‌داریم — اسناد آن‌ها را اصلاح می‌کنند
@@ -665,6 +719,7 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
         delete rec.id
         const wasDeleted = Boolean(rec.deleted)
         const id = await db.table(table).add(rec)
+        await applyCashLinks(table, row.data, Number(id))
         await applyLinkedCash(table, rec, Number(id))
         if (!wasDeleted) await applyDocEffects(table, rec, false)
         if (table === 'adjustments' && rec.goodsReceiptChild) {
@@ -704,6 +759,13 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
         if (!rec.deleted) await applyDocEffects(table, rec, false)
       } else if (table === 'cashMovements') {
         // حرکت‌های صندوقِ اصلاح نیز uuid ثابت دارند؛ آخرین نسخه جای قبلی می‌نشیند.
+        // A linked posting already points to the local document. The sender's
+        // numeric ID is not meaningful on this device.
+        const parentTable = cashParentTable(String(rec.type))
+        if (parentTable && existing.refId != null) {
+          const parent = await db.table(parentTable).get(existing.refId)
+          if (parent?.cashPostingUuid === row.uuid || parent?.cashReversalUuid === row.uuid) rec.refId = existing.refId
+        }
         await db.table(table).update(existing.id, { ...existing, ...rec, id: existing.id, uuid: existing.uuid })
       } else if (row.deleted && !existing.deleted) {
         // رد حذف/اصلاح (چه کسی، کی، کدام سند جایش را گرفت) هم با حذف می‌آید؛ اثر از نسخهٔ محلی برمی‌گردد
@@ -960,7 +1022,8 @@ export async function syncNow(throwOnError = false): Promise<void> {
     await db.syncState.delete('restorePushMode')
     await pushUnsentRows(profile.shop_id, deviceId, generation)
     for (const t of ordered) await pullTable(t, deviceId, generation)
-    if (await getState('reviewRefunds')) await reviewRefunds()
+    // Also check existing installations once, even with an up-to-date cursor.
+    if (await getState('reviewRefunds') || !(await getState('refundPairsReviewed'))) await reviewRefunds()
     if (await getState('reviewCounts')) await reviewCounts()
     await repairMisplacedRefs(generation)
     const lastSync = Date.now()

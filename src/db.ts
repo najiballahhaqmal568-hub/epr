@@ -192,6 +192,8 @@ export interface PurchaseLine {
 }
 
 export interface Purchase extends Synced {
+  cashPostingUuid?: string
+  cashReversalUuid?: string
   /** Direct trades only: why and when the whole trade was cancelled; the document stays for audit. */
   cancelledReason?: string
   cancelledAt?: number
@@ -250,6 +252,8 @@ export function landingUnpaidOf(p: Purchase): number {
 }
 
 export interface Payment extends Synced {
+  cashPostingUuid?: string
+  cashReversalUuid?: string
   /** تاریخ شروع سهم؛ date تاریخ ثبت تبدیل قرض به سرمایه است. */
   capitalConversion?: { profitShareStart: number }
   goodsReceipt?: CustomerGoodsReceiptMeta
@@ -329,6 +333,8 @@ export interface ExpenseCategory extends Synced {
 export type ExpenseType = 'business' | 'home' | 'personal' | 'withdrawal'
 
 export interface Expense extends Synced {
+  cashPostingUuid?: string
+  cashReversalUuid?: string
   /** Managed together with the freight payment, never as an independent expense. */
   shippingPaymentUuid?: string
   id?: number
@@ -422,6 +428,7 @@ export interface CashMovement extends Synced {
 }
 
 export interface Reconciliation extends Synced {
+  cashPostingUuid?: string
   countEvidence?: CountEvidence
   box?: string
   id?: number

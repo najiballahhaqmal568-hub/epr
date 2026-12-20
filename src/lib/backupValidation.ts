@@ -94,7 +94,7 @@ export function validateBackup(version: unknown, data: Record<string, Row[]>, re
         link('variants', line.variantId, field === 'lines')
       }
     }
-    for (const field of ['cashPostingUuid', 'refundPostingUuid']) {
+    for (const field of ['cashPostingUuid', 'cashReversalUuid', 'refundPostingUuid']) {
       if (row[field] != null && !uuids.get('cashMovements')?.has(row[field])) invalid('صندوق')
     }
   }

@@ -241,3 +241,30 @@ Refresh all devices before relying on these checks. Older records may lack
 the links needed for reconstruction. Counts made against different starting
 records can still need manual reconciliation. No server transaction covers
 an entire multi-table sync.
+
+## Cash consistency during interrupted sync
+
+Run `node tests/audit/interrupted.mjs` from the checkout after the preceding
+tests. It uses four isolated Chrome profiles with local synthetic records.
+It compares cash entry UUIDs, amounts, stock, debts and backup validity both
+before and after a retry. It also exercises recovery on an existing device
+whose sync cursor has already advanced beyond a cancelled refund.
+
+- New purchases, ordinary payments, expenses, corrections and till changes
+  identify their cash entries by UUID. The sync payload carries the linked
+  entries with the document. A receiver writes both in the same local
+  transaction. The later cash download uses those same UUIDs.
+- Cancelling a refunded sale can reach a device before the cancellation
+  of the return. The temporary hold is cleared when the deleted sale and
+  return, original refund debit and matching reversal are all present.
+  The same review runs after backup import and once on an upgraded device
+  at sync. Other disputed claims still require review.
+- Explicit counts matching the current balance are saved as evidence.
+  They can conflict with another phone's measurement even though they
+  do not change cash or stock. Review the warning and save a fresh count
+  on one synced device.
+
+Refresh all clients. Snapshots from a previous version that lack the new
+links and the actual cash entries cannot reconstruct missing transactions.
+Keep the source device and its backup available. The tests do not exercise
+hosted Supabase authentication or physical network transitions.

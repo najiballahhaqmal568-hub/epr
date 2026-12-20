@@ -404,8 +404,9 @@ export async function addPurchase(purchase: Purchase): Promise<number> {
       if (!sf || sf.deleted || sf.kind !== 'sarraf') throw new Error('صراف فعال یافت نشد')
       await db.suppliers.update(purchase.sarrafId, { balance: sf.balance + hawala })
     }
-    const id = (await db.purchases.add(purchase)) as number
-    await movement({ date: purchase.date, type: 'purchase', refId: id, amount: -purchase.paid, note: purchase.supplierName })
+    const cashPostingUuid = purchase.paid ? newUuid() : undefined
+    const id = (await db.purchases.add({ ...purchase, cashPostingUuid })) as number
+    await movement({ uuid: cashPostingUuid, date: purchase.date, type: 'purchase', refId: id, amount: -purchase.paid, note: purchase.supplierName })
     // قیمت تمام‌شده تابعی از اسناد است — بعد از ثبت، از نو ساخته می‌شود تا
     // این موبایل و موبایل دوم دقیقاً به یک عدد برسند
     await applyRebuiltCosts()
@@ -861,7 +862,8 @@ export async function cancelPurchase(purchaseId: number): Promise<void> {
         await applyLocalEffects('adjustments', receipt, -1)
         await db.adjustments.update(receipt.id!, { deleted: true })
       }
-      await db.purchases.update(purchaseId, { deleted: true })
+      await db.purchases.update(purchaseId, { deleted: true,
+        cashReversalUuid: purchase.paid > 0 ? correctionUuid('cancel:purchase:' + purchase.uuid) : undefined })
 
       if (purchase.paid > 0) {
         const purchaseBox = await documentBox(undefined, purchaseId, (m) => m.type === 'purchase' && m.date === purchase.date && m.amount === -purchase.paid)
@@ -1101,10 +1103,12 @@ export async function correctSupplierPayment(
     const previousUuid = current.uuid ?? newUuid()
     const replacementUuid = correctionUuid(`supplier-payment:${previousUuid}`)
     const oldCashDelta = paymentCashDelta(current, supplier.kind)
+    replacement.cashPostingUuid = correctionUuid(`supplier-payment-new-cash:${previousUuid}`)
     await db.payments.update(paymentId, {
       uuid: previousUuid,
       deleted: true,
       correctedByUuid: replacementUuid,
+      cashReversalUuid: correctionUuid(`supplier-payment-reverse-cash:${previousUuid}`),
       correctedAt
     })
 
@@ -1256,10 +1260,12 @@ export async function correctCustomerPayment(
     const previousUuid = current.uuid ?? newUuid()
     const replacementUuid = correctionUuid(`customer-payment:${previousUuid}`)
     const oldCashDelta = paymentCashDelta(current)
+    replacement.cashPostingUuid = correctionUuid(`customer-payment-new-cash:${previousUuid}`)
     await db.payments.update(paymentId, {
       uuid: previousUuid,
       deleted: true,
       correctedByUuid: replacementUuid,
+      cashReversalUuid: correctionUuid(`customer-payment-reverse-cash:${previousUuid}`),
       correctedAt
     })
 
@@ -1587,10 +1593,11 @@ export async function addPayment(payment: Payment): Promise<number> {
         payment.cashDelta = -payment.amount
       }
     }
-    const paymentId = (await db.payments.add(payment)) as number
+    const cashPostingUuid = payment.cashDelta ? newUuid() : undefined
+    const paymentId = (await db.payments.add({ ...payment, cashPostingUuid })) as number
     if (payment.cashDelta) {
       await movement({
-        date: payment.date,
+        uuid: cashPostingUuid, date: payment.date,
         type: payment.partyType === 'customer' ? 'customerPayment' : 'supplierPayment',
         refId: paymentId,
         amount: payment.cashDelta,
@@ -1656,7 +1663,8 @@ export async function deletePayment(paymentId: number): Promise<void> {
         { allowNegative: true }
       )
     }
-    await db.payments.update(paymentId, { deleted: true })
+    await db.payments.update(paymentId, { deleted: true,
+      cashReversalUuid: cashDelta ? correctionUuid('cancel:payment:' + p.uuid) : undefined })
     if (linkedSale) await applyRebuiltCosts()
   })
 }
@@ -2323,10 +2331,11 @@ export async function addExpense(expense: Expense, partnerName?: string | null):
     }
     expense.cashPaid = cashPaid
     expense.creditAmount = creditAmount
-    const id = (await db.expenses.add(expense)) as number
+    const cashPostingUuid = cashPaid ? newUuid() : undefined
+    const id = (await db.expenses.add({ ...expense, cashPostingUuid })) as number
     if (cashPaid > 0) {
       await movement({
-        date: expense.date,
+        uuid: cashPostingUuid, date: expense.date,
         type: EXPENSE_MOVE[expense.type],
         refId: id,
         amount: -cashPaid,
@@ -2531,7 +2540,8 @@ export async function deleteExpense(expenseId: number): Promise<void> {
         note: `حذف: ${e.categoryName}`
       })
     }
-    await db.expenses.update(expenseId, { deleted: true })
+    await db.expenses.update(expenseId, { deleted: true,
+      cashReversalUuid: cashPaid > 0 ? correctionUuid('expense-reverse-cash:' + e.uuid) : undefined })
   })
 }
 
@@ -2662,10 +2672,12 @@ export async function correctExpense(expenseId: number, input: ExpenseCorrection
     const previousUuid = current.uuid ?? newUuid()
     const replacementUuid = correctionUuid(`expense:${previousUuid}`)
     const oldCashPaid = expenseCashPaid(current)
+    replacement.cashPostingUuid = correctionUuid(`expense-new-cash:${previousUuid}`)
     await db.expenses.update(expenseId, {
       uuid: previousUuid,
       deleted: true,
       correctedByUuid: replacementUuid,
+      cashReversalUuid: oldCashPaid > 0 ? correctionUuid(`expense-reverse-cash:${previousUuid}`) : undefined,
       correctedAt
     })
 
@@ -3157,15 +3169,13 @@ export async function applyStocktake(entries: { variantId: number; counted: numb
       const diff = e.counted - v.stockQty
       const history = await db.adjustments.where('variantId').equals(v.id!).toArray()
       const clears = unresolved(history).map(r => r.uuid!).sort()
-      if (diff === 0 && !clears.length) {
-        matched++
-        continue
-      }
+      // An explicit confirmation can disagree with another offline count.
+      // Keep the measurement even when no stock moves.
       const p = await db.products.get(v.productId)
       const baseline = history.map(a => [a.uuid, a.qtyChange, !!a.deleted]).sort()
       const basis = correctionUuid(JSON.stringify(['stocktake', v.uuid, baseline, v.stockQty]))
       const uuid = correctionUuid(JSON.stringify(['stocktake', v.uuid, baseline, v.stockQty, e.counted]))
-      await db.variants.update(v.id!, { stockQty: e.counted })
+      if (diff !== 0) await db.variants.update(v.id!, { stockQty: e.counted })
       await db.adjustments.add({
         uuid, countEvidence: { basis, counted: e.counted, clears },
         date: Date.now(),
@@ -3219,17 +3229,17 @@ export async function reconcile(counted: number, note?: string, shortage?: Short
       const basis = correctionUuid(JSON.stringify(['till', box, baseline, previous.map(r => r.uuid).sort()]))
       const method = difference >= 0 ? 'adjust' : shortage?.mode ?? 'adjust'
       const debtor = method === 'debt' && shortage?.mode === 'debt' ? (await db.customers.get(shortage.customerId))?.uuid : null
-      const countUuid = (all.length || shop) && (difference || clears.length)
+      const countUuid = (all.length || shop)
         ? correctionUuid(JSON.stringify(['count', all.length ? null : shop, basis, counted, method, debtor]))
         : newUuid()
-      const countEvidence = difference || clears.length ? { basis, counted, clears } : undefined
+      const countEvidence = { basis, counted, clears }
       const cashUuid = correctionUuid('count-cash:' + countUuid)
       if (difference < 0 && shortage?.mode === 'expense') {
         const cat = await db.expenseCategories.filter((c) => !c.deleted && c.name === 'کسر صندوق').first()
         const catId = cat?.id ?? ((await db.expenseCategories.add({ name: 'کسر صندوق' })) as number)
         // مصرف جای خودش را نگه می‌دارد و به حرکت صندوقش وصل است، تا حذف یا اصلاحش پول را به همان جا برگرداند
         const now = Date.now()
-        const expenseId = (await db.expenses.add({ uuid: correctionUuid('count-expense:' + countUuid), countParent: countUuid, date: now, categoryId: catId, categoryName: 'کسر صندوق', amount: -difference, cashPaid: -difference, creditAmount: 0, box, note, type: 'business' })) as number
+        const expenseId = (await db.expenses.add({ uuid: correctionUuid('count-expense:' + countUuid), cashPostingUuid: cashUuid, countParent: countUuid, date: now, categoryId: catId, categoryName: 'کسر صندوق', amount: -difference, cashPaid: -difference, creditAmount: 0, box, note, type: 'business' })) as number
         await movement({ uuid: cashUuid, countParent: countUuid, date: now, type: 'expense', refId: expenseId, amount: difference, box, note: `کسر صندوق — ${box}` })
       } else if (difference < 0 && shortage?.mode === 'debt') {
         await movement({ uuid: cashUuid, countParent: countUuid, date: Date.now(), type: 'openingSet', amount: difference, box, note: `کسر صندوق — به حساب ${shortage.customerName}` })
@@ -3237,7 +3247,7 @@ export async function reconcile(counted: number, note?: string, shortage?: Short
         if (c) await db.customers.update(shortage.customerId, { balance: c.balance - difference })
         await db.payments.add({
           date: Date.now(),
-          uuid: correctionUuid('count-debt:' + countUuid), countParent: countUuid,
+          uuid: correctionUuid('count-debt:' + countUuid), countParent: countUuid, cashPostingUuid: cashUuid,
           partyType: 'customer',
           partyId: shortage.customerId,
           partyName: shortage.customerName,
@@ -3247,7 +3257,8 @@ export async function reconcile(counted: number, note?: string, shortage?: Short
       } else if (difference !== 0) {
         await movement({ uuid: cashUuid, countParent: countUuid, date: Date.now(), type: 'openingSet', amount: difference, box, note: `تصفیه ${box}` })
       }
-      return (await db.reconciliations.add({ uuid: countUuid, box, countEvidence, date: Date.now(), expected, counted, difference, note: note?.trim() ? `${box} — ${note.trim()}` : box })) as number
+      const cashPostingUuid = difference && method === 'adjust' ? cashUuid : undefined
+      return (await db.reconciliations.add({ uuid: countUuid, box, countEvidence, cashPostingUuid, date: Date.now(), expected, counted, difference, note: note?.trim() ? `${box} — ${note.trim()}` : box })) as number
     }
   )
 }

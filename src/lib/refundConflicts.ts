@@ -2,6 +2,25 @@ import { db, saleCashPaid, writeAsRemote, type ReturnDoc } from '../db'
 import { applyDocument } from './effects'
 import { checkReturn } from './returns'
 
+const SALE_CANCELLED = 'فروش باطل شده'
+
+// A sale tombstone can arrive before the linked refund cancellation. The
+// temporary hold then suppresses the refund debit. Once both exact postings
+// are present, retain the cancellation and let its two entries net to zero.
+async function settleCancelledRefund(row: ReturnDoc) {
+  if (!row.deleted || row.conflictReason !== SALE_CANCELLED || row.settlement !== 'cashRefund' ||
+      !row.refundPostingUuid || !row.refundReversal?.uuid || !row.refId || row.amount <= 0) return false
+  const sale = await db.sales.get(row.refId)
+  if (!sale?.deleted) return false
+  const debit = await db.cashMovements.where('uuid').equals(row.refundPostingUuid).first()
+  const credit = await db.cashMovements.where('uuid').equals(row.refundReversal.uuid).first()
+  if (debit?.type !== 'refund' || credit?.type !== 'refund' || credit.deleted ||
+      debit.amount !== -row.amount || credit.amount !== row.amount) return false
+  if (debit.deleted) await db.cashMovements.update(debit.id!, { deleted: false })
+  await db.returns.update(row.id!, { conflictReason: undefined })
+  return true
+}
+
 // Only newly linked claims can be safely held. Leave historical unlinked
 // refunds untouched. The original claim, operator and amount remain auditable.
 export async function reviewRefunds(rejectConflicts = false) {
@@ -15,7 +34,7 @@ export async function reviewRefunds(rejectConflicts = false) {
         for (const uuid of row.heldClaimUuids) held.add(uuid)
         heldBySale.set(row.refId, held)
       }
-      if (row.deleted && !row.conflictReason) continue
+      if (row.deleted && (!row.conflictReason || await settleCancelledRefund(row))) continue
       const claims = families.get(row.refId) ?? []
       claims.push(row)
       families.set(row.refId, claims)
@@ -32,7 +51,7 @@ export async function reviewRefunds(rejectConflicts = false) {
         const checked = checkReturn(sale, accepted, claim.lines)
         const refunded = accepted.reduce((sum, r) => sum + (r.settlement === 'cashRefund' ? r.amount : 0), 0)
         const overCash = !claim.exchangeClaim && claim.settlement === 'cashRefund' && refunded + claim.amount > saleCashPaid(sale)
-        const reason = claim.conflictReason || (heldBySale.get(id)?.has(claim.uuid!) ? 'مرجوعی معلق پیش از ابطال' : sale.deleted ? 'فروش باطل شده' :
+        const reason = claim.conflictReason || (heldBySale.get(id)?.has(claim.uuid!) ? 'مرجوعی معلق پیش از ابطال' : sale.deleted ? SALE_CANCELLED :
           typeof checked === 'string' || claim.amount > checked.refund.amount || overCash ? 'مرجوعی بیشتر از فروش' : '')
         if (!reason) {
           accepted.push(claim)
@@ -49,6 +68,7 @@ export async function reviewRefunds(rejectConflicts = false) {
         }
       }
     }
+    await db.syncState.put({ key: 'refundPairsReviewed', value: true })
     await db.syncState.delete('reviewRefunds')
   })
 }
