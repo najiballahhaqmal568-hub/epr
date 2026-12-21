@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Sale, type SaleLine, type Variant, type Product } from '../../db'
 import { addExchange } from '../../lib/ops'
+import { commitStockCheckout } from '../../lib/checkoutStock'
 import { priorReturnsOf, returnRefund, returnableQtys } from '../../lib/returns'
 import { fmtNum, fmtMoney, fmtDate, parseNum } from '../../lib/format'
 import { Modal, Field, inputCls, PrimaryBtn } from '../../components/ui'
@@ -69,7 +70,7 @@ export function ExchangeModal({ sale, onClose }: { sale: Sale; onClose: () => vo
     setSaving(true)
     setError('')
     try {
-      await addExchange(
+      await commitStockCheckout(newLines, variants, () => addExchange(
         {
           date: Date.now(),
           kind: 'customer',
@@ -91,7 +92,7 @@ export function ExchangeModal({ sale, onClose }: { sale: Sale; onClose: () => vo
           total: newTotal,
           paid
         }
-      )
+      ))
       onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

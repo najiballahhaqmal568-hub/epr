@@ -19,6 +19,7 @@ import StockSelectionSummary from './StockSelectionSummary'
 import BulkSalePrice from './BulkSalePrice'
 import PhotoSearch from './PhotoSearch'
 import { bestMatches } from '../../lib/search'
+import { checkoutQuantities, commitStockCheckout, linkedCheckoutShop, takesLastStock } from '../../lib/checkoutStock'
 
 type ModelEntry = { p: Product; vs: Variant[]; sold: number; stock: number }
 
@@ -115,8 +116,9 @@ export function NewSaleModal({
   const variants = useLiveQuery(() => db.variants.filter((v) => !v.deleted).toArray(), [])
   const expenseCategories = useLiveQuery(() => db.expenseCategories.filter((c) => !c.deleted).toArray(), [])
   const expenseCreditors = useLiveQuery(() => db.suppliers.filter((x) => !x.deleted && x.kind === 'expenseCreditor').toArray(), [])
-  const reserved = new Map<number, number>()
-  for (const line of lines) reserved.set(line.variantId, (reserved.get(line.variantId) ?? 0) + line.qty)
+  const reserved = checkoutQuantities(lines)
+  const linkedShop = useLiveQuery(linkedCheckoutShop, [])
+  const needsStockCheck = linkedShop && variants && lines.length > 0 && takesLastStock(reserved, variants)
   const selectedQty = (id: number) => reserved.get(id) ?? 0
   const remainingQty = (v: Variant) => Math.max(0, v.stockQty - selectedQty(v.id!))
   const stockInvalid = stockProblem(lines, variants)
@@ -342,7 +344,8 @@ export function NewSaleModal({
     setPending(true)
     setError('')
     try {
-      const id = shipping ? await addSaleWithShipping(sale, shipping) : await addSale(sale)
+      const id = await commitStockCheckout(lines, variants, () =>
+        shipping ? addSaleWithShipping(sale, shipping) : addSale(sale))
       sale.id = id
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -384,14 +387,14 @@ export function NewSaleModal({
     setError('')
     let saleId: number
     try {
-      ;({ saleId } = await payExpenseWithGoods({
+      ;({ saleId } = await commitStockCheckout(lines, variants, () => payExpenseWithGoods({
         lines,
         categoryId: category?.id,
         categoryName: expenseCategory,
         personId: person?.id,
         personName: expensePerson,
         note: expenseNote
-      }))
+      })))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       pendingRef.current = false
@@ -474,7 +477,7 @@ export function NewSaleModal({
       <div onPointerDownCapture={() => { if (startedAt.current !== null) taps.current++ }}>
       {error && <p ref={errorRef} role="alert" className="mb-3 rounded-xl bg-red-50 p-2.5 text-sm font-bold text-red-700">{error}</p>}
       <div className="sale-draft-status mb-3 flex items-center justify-between gap-3 text-xs text-slate-500">
-        <span role="status">{pending ? 'در حال ثبت؛ لطفاً منتظر بمانید' : draftStatus}</span>
+        <span role="status">{pending ? needsStockCheck ? 'در حال بررسی موجودی دکان…' : 'در حال ثبت؛ لطفاً منتظر بمانید' : draftStatus}</span>
         {lines.length > 0 && <button disabled={pending} onClick={discard} className="text-red-600">پاک‌کردن سبد</button>}
       </div>
       <fieldset disabled={pending} className="min-w-0">
@@ -863,6 +866,9 @@ export function NewSaleModal({
       {showShipping && <ShippingEditor sale={{ date: Date.now(), saleType, customerId: customerId || undefined, customerName: customers?.find(c => c.id === customerId)?.name, lines, total, paid }} prepared={shipping} onPrepared={setShipping} onClose={() => setShowShipping(false)} />}
       </div>
       <div data-empty={!lines.length} data-stage={stage} data-cart-target className="sale-commit-bar mt-3 flex items-center gap-2 border-t border-slate-200 bg-white p-3 pb-4">
+        {needsStockCheck && !stockInvalid && <p role="status" className="w-full rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-900">
+          {pending ? 'در حال بررسی موجودی دکان…' : 'آخرین جوره در سبد است. برای ثبت، انترنت لازم است. آفلاین هستید؟ «معطل» را بزنید.'}
+        </p>}
         <div className="flex-1">
           <p className="text-xs text-slate-500">{shipping ? 'مبلغ کفش (کرایه جدا)' : `${fmtNum(lines.reduce((n, l) => n + l.qty, 0))} جوړه · قابل پرداخت`}</p>
           <p className="text-2xl font-bold text-teal-700"><RollingNumber value={total} /></p>

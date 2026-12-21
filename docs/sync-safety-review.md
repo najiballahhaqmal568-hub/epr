@@ -1,5 +1,27 @@
 # Sync safety review — 2026-09-07
 
+## Last available stock at checkout
+
+For a linked shop, the sales screen totals the requested pairs for each size and
+color. If the cart takes all remaining stock of any variant, checkout requires a
+successful sync before posting. Offline sellers can hold the cart and retry
+after reconnecting. A failed, busy or slow sync leaves the sale unposted. The
+same check covers exchanges, freight and payment of an expense with shoes from
+the sales screen. Local-only shops and carts leaving stock available keep
+their offline workflow.
+
+The checkout transaction rechecks stock, item identity and shop generation.
+After committing a last-stock sale, the app immediately requests another sync.
+If upload fails, retry sync without ringing up the sale again. Held carts do
+not reserve inventory. A fresh sync cannot prevent simultaneous checkouts,
+unuploaded sales on other phones or conflicting sales from older app versions.
+Use one till for contested stock and check the negative-stock warning after
+sync. Keep all original receipts until the discrepancy is reconciled.
+
+Run `node tests/audit/last-stock.mjs` for the two-device checkout regression.
+The lower-level simultaneous-sale test in `tests/audit/phones.mjs` still bypasses
+checkout intentionally to verify that both existing receipts survive replay.
+
 ## First sync on a new installation
 
 Run `node tests/audit/categories.mjs` locally. A fresh database records the
