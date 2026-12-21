@@ -1,5 +1,30 @@
 # Sync safety review — 2026-09-07
 
+## Concurrent payment corrections and delayed cash uploads
+
+Run `node tests/audit/device-stress.mjs` to exercise two isolated writers and
+a fresh installation against an in-memory transport. Chrome uses real local
+storage and the app's posting and sync code. The test checks both upload
+orders, a restart after an interrupted upload, delayed standalone cash,
+independent offline collections and a payment entered during a download.
+It checks the server journal, local references, balances, stock, outstanding
+uploads and backup validity.
+
+- Cancellation and correction of one payment share the original payment's
+  reversal UUID. Only the corrected replacement stays active. This applies
+  to ordinary customer, supplier and lender cash payments.
+- Sync downloads documents before selecting cash to upload. The winning
+  document supplies its linked cash, superseding an interrupted writer's
+  stale posting. Cash added during that cycle waits for the next upload.
+  A separate cash row cannot override the linked payment's cash amount.
+  Older clients can still deliver matching cash separately.
+
+Update every client before concurrent corrections. An older client can
+still create a reversal under the former ID or send a stale standalone
+cash row. The change does not rewrite historical duplicate entries. Review
+any existing discrepancy against the original receipts before a correction.
+The backend still has no atomic multi-table commit.
+
 ## Last available stock at checkout
 
 For a linked shop, the sales screen totals the requested pairs for each size and

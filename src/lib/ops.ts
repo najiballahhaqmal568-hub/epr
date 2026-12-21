@@ -957,6 +957,12 @@ export async function correctPurchasePrices(purchaseId: number, unitCosts: numbe
   )
 }
 
+// Cancelling and correcting the same original payment both undo the same
+// posting. Use the cancellation key regardless of which device acted first.
+function paymentReversalUuid(uuid: string): string {
+  return correctionUuid('cancel:payment:' + uuid)
+}
+
 /** اثر دقیق سند پرداخت بر صندوق؛ سندهای جدید ذخیره می‌کنند و سندهای قدیمی با قاعدهٔ سازگار خوانده می‌شوند. */
 function paymentCashDelta(payment: Payment, partyKind?: Supplier['kind']): number {
   if (typeof payment.cashDelta === 'number') return afn(payment.cashDelta)
@@ -1108,12 +1114,12 @@ export async function correctSupplierPayment(
       uuid: previousUuid,
       deleted: true,
       correctedByUuid: replacementUuid,
-      cashReversalUuid: correctionUuid(`supplier-payment-reverse-cash:${previousUuid}`),
+      cashReversalUuid: paymentReversalUuid(previousUuid),
       correctedAt
     })
 
     await db.cashMovements.add({
-      uuid: correctionUuid(`supplier-payment-reverse-cash:${previousUuid}`),
+      uuid: paymentReversalUuid(previousUuid),
       date: correctedAt,
       type: 'supplierPayment',
       refId: paymentId,
@@ -1265,12 +1271,12 @@ export async function correctCustomerPayment(
       uuid: previousUuid,
       deleted: true,
       correctedByUuid: replacementUuid,
-      cashReversalUuid: correctionUuid(`customer-payment-reverse-cash:${previousUuid}`),
+      cashReversalUuid: paymentReversalUuid(previousUuid),
       correctedAt
     })
 
     await db.cashMovements.add({
-      uuid: correctionUuid(`customer-payment-reverse-cash:${previousUuid}`),
+      uuid: paymentReversalUuid(previousUuid),
       date: correctedAt,
       type: 'customerPayment',
       refId: paymentId,
@@ -1639,6 +1645,8 @@ export async function deletePayment(paymentId: number): Promise<void> {
     const primary = p.partyType === 'customer' ? await db.customers.get(p.partyId) : await db.suppliers.get(p.partyId)
     const primaryKind = p.partyType === 'supplier' ? (primary as Supplier | undefined)?.kind : undefined
     const cashDelta = paymentCashDelta(p, primaryKind)
+    const uuid = p.uuid ?? newUuid()
+    const cashReversalUuid = cashDelta ? paymentReversalUuid(uuid) : undefined
     if (cashDelta !== 0) {
       const box = await documentBox(p.box, paymentId, (m) => m.date === p.date && m.amount === cashDelta)
       await movement(
@@ -1653,7 +1661,7 @@ export async function deletePayment(paymentId: number): Promise<void> {
                   ? 'lenderCashLoan'
                   : 'loanRepay'
               : 'supplierPayment',
-          uuid: correctionUuid('cancel:payment:' + p.uuid),
+          uuid: cashReversalUuid,
           refId: paymentId,
           amount: -cashDelta,
           box,
@@ -1663,8 +1671,7 @@ export async function deletePayment(paymentId: number): Promise<void> {
         { allowNegative: true }
       )
     }
-    await db.payments.update(paymentId, { deleted: true,
-      cashReversalUuid: cashDelta ? correctionUuid('cancel:payment:' + p.uuid) : undefined })
+    await db.payments.update(paymentId, { uuid, deleted: true, cashReversalUuid })
     if (linkedSale) await applyRebuiltCosts()
   })
 }
@@ -2212,16 +2219,18 @@ export async function correctLenderPayment(paymentId: number, input: LenderPayme
     const previousUuid = current.uuid ?? newUuid()
     const replacementUuid = correctionUuid(`lender-payment:${previousUuid}`)
     const oldCashDelta = paymentCashDelta(current, lender.kind)
+    const cashPostingUuid = newCashDelta ? correctionUuid(`lender-payment-new-cash:${previousUuid}`) : undefined
     await db.payments.update(paymentId, {
       uuid: previousUuid,
       deleted: true,
+      cashReversalUuid: oldCashDelta ? paymentReversalUuid(previousUuid) : undefined,
       correctedByUuid: replacementUuid,
       correctedAt
     })
 
     if (oldCashDelta) {
       await db.cashMovements.add({
-        uuid: correctionUuid(`lender-payment-reverse-cash:${previousUuid}`),
+        uuid: paymentReversalUuid(previousUuid),
         date: correctedAt,
         type: lenderMoveType(current),
         refId: paymentId,
@@ -2238,6 +2247,7 @@ export async function correctLenderPayment(paymentId: number, input: LenderPayme
       date: input.date,
       amount: newAmount,
       cashDelta: newCashDelta,
+      cashPostingUuid,
       note: input.note?.trim() || undefined,
       uuid: replacementUuid,
       correctionOfUuid: previousUuid,
@@ -2263,7 +2273,7 @@ export async function correctLenderPayment(paymentId: number, input: LenderPayme
     }
     if (newCashDelta) {
       await db.cashMovements.add({
-        uuid: correctionUuid(`lender-payment-new-cash:${previousUuid}`),
+        uuid: cashPostingUuid,
         date: replacement.date,
         type: lenderMoveType(replacement),
         refId: replacementId,

@@ -454,7 +454,8 @@ async function pushTable(
   shopId: string,
   deviceId: string,
   generation: number,
-  mergeOnly: boolean
+  mergeOnly: boolean,
+  maxId?: number
 ): Promise<number> {
   const supa = (await getSupa())!
   const cursor = ((await getState(`push:${table}`)) as number | undefined) ?? 0
@@ -463,7 +464,9 @@ async function pushTable(
   const mergeKey = `mergeRows:${table}`
   const merging = new Set((await getState(mergeKey) as string[] | undefined) ?? [])
   const scanStart = Date.now()
-  const rows = await pendingRows(table, cursor, ack).toArray()
+  const pending = pendingRows(table, cursor, ack)
+  if (maxId !== undefined) pending.filter(row => row.id <= maxId)
+  const rows = await pending.toArray()
   if (!rows.length) return 0
   // A new installation of the acknowledgement protocol must not widen the
   // previous cursor into a window full of already sent, untracked revisions.
@@ -802,13 +805,23 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
         await db.expenses.put({ ...rec, id: existing.id } as typeof existing)
         if (!rec.deleted) await applyDocEffects(table, rec, false)
       } else if (table === 'cashMovements') {
-        // حرکت‌های صندوقِ اصلاح نیز uuid ثابت دارند؛ آخرین نسخه جای قبلی می‌نشیند.
-        // A linked posting already points to the local document. The sender's
-        // numeric ID is not meaningful on this device.
-        const parentTable = cashParentTable(String(rec.type))
+        // A correction can reuse a cash UUID with a different amount. Its
+        // parent already applied the winning posting atomically. A delayed
+        // standalone copy must not override it or its local reference.
+        const parentTable = cashParentTable(existing.type)
         if (parentTable && existing.refId != null) {
           const parent = await db.table(parentTable).get(existing.refId)
-          if (parent?.cashPostingUuid === row.uuid || parent?.cashReversalUuid === row.uuid) rec.refId = existing.refId
+          if (parent?.cashPostingUuid === row.uuid || parent?.cashReversalUuid === row.uuid) {
+            // Older clients can send a winning payment and its cash in
+            // separate rows. Accept the cash when it matches the document.
+            const delta = parentTable === 'payments' ? parent.cashDelta
+              : parentTable === 'expenses' && typeof parent.cashPaid === 'number' ? -parent.cashPaid : undefined
+            if (typeof delta === 'number') {
+              const expected = parent.cashReversalUuid === row.uuid ? -delta : delta
+              if (rec.amount !== expected || (existing.amount === expected && !existing.deleted)) return
+            }
+            rec.refId = existing.refId
+          }
         }
         await db.table(table).update(existing.id, { ...existing, ...rec, id: existing.id, uuid: existing.uuid })
       } else if (row.deleted && !existing.deleted) {
@@ -1060,13 +1073,19 @@ export async function syncNow(throwOnError = false): Promise<void> {
     await prepareInitialCategories(profile.shop_id, generation)
     const deviceId = await getDeviceId()
     const mergeOnly = (await getState('restorePushMode')) === 'merge'
-    // Upload and download document parents first. A failed return write
-    // must never publish its refund before the return exists.
-    const ordered: SyncTable[] = [...SYNC_TABLES.filter(t => t !== 'cashMovements'), 'cashMovements']
-    for (const t of ordered) await pushTable(t, profile.shop_id, deviceId, generation, mergeOnly)
-    await db.syncState.delete('restorePushMode')
+    // Resolve document winners before selecting cash for upload. If the
+    // previous run stopped after uploading a correction, another device may
+    // have replaced it. applyCashLinks then supersedes the pending old cash.
+    const documents = SYNC_TABLES.filter(t => t !== 'cashMovements')
+    // New postings made during the download must wait for their own
+    // documents to upload in the next cycle.
+    const lastCashId = (await db.cashMovements.orderBy('id').last())?.id ?? 0
+    for (const t of documents) await pushTable(t, profile.shop_id, deviceId, generation, mergeOnly)
     await pushUnsentRows(profile.shop_id, deviceId, generation)
-    for (const t of ordered) await pullTable(t, deviceId, generation)
+    for (const t of documents) await pullTable(t, deviceId, generation)
+    await pushTable('cashMovements', profile.shop_id, deviceId, generation, mergeOnly, lastCashId)
+    await db.syncState.delete('restorePushMode')
+    await pullTable('cashMovements', deviceId, generation)
     // Also check existing installations once, even with an up-to-date cursor.
     if (await getState('reviewRefunds') || !(await getState('refundPairsReviewed'))) await reviewRefunds()
     if (await getState('reviewCounts')) await reviewCounts()

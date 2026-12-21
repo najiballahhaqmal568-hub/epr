@@ -35,8 +35,7 @@ export async function run(label,port,fn) {
      const list=[...table(t).values()].filter(row=>filters.every(([kind,k,v])=>kind==='eq'?row[k]===v:kind==='in'?v.includes(row[k]):kind==='gte'?row[k]>=v:row.updated_at>k||(row.updated_at===k&&row.uuid>v)))
      return {data:list.sort((a,b)=>a.updated_at.localeCompare(b.updated_at)||a.uuid.localeCompare(b.uuid)).slice(0,limit),error:null}
    })
-   await p.goto(origin+'/audit')
-   await p.evaluate(async()=>{
+   const initialize = async reset=>{
      const {db,SYNC_TABLES,accessFlags}=await import('/src/db.ts')
      const ops=await import('/src/lib/ops.ts'),sync=await import('/src/lib/sync.ts'), integrity=await import('/src/lib/integrity.ts')
      await db.open()
@@ -58,8 +57,14 @@ export async function run(label,port,fn) {
        return q
      }}
      Object.assign(window,{db,ops,sync,integrity,SYNC_TABLES,accessFlags,go,clean,item,sell,state,live,fake})
-     await clean()
-   })
+     if (reset) await clean()
+   }
+   await p.goto(origin+'/audit')
+   await p.evaluate(initialize,true)
+   p.restartFixture = async () => {
+     await p.reload()
+     await p.evaluate(initialize,false)
+   }
    return p
  }
  await fn({device,log,backend})
