@@ -64,7 +64,7 @@ export function NewExpenseModal({ onClose, preset }: { onClose: () => void; pres
       } else {
         catId = undefined
       }
-      const e: Expense = { date: presetDate ?? Date.now(), categoryId: catId, categoryName: catName, amount: amt, note: note.trim() || undefined, type }
+      const e: Expense = { date: presetDate ?? Date.now(), dateOnly: presetDate !== undefined, categoryId: catId, categoryName: catName, amount: amt, note: note.trim() || undefined, type }
       if (mode !== 'withdrawal') {
         const cashPaid = paymentMode === 'cash' ? amt : paymentMode === 'credit' ? 0 : parseNum(cashPart)
         const creditAmount = amt - cashPaid

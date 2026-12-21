@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Customer } from '../../db'
-import { toDateInput, fromDateInput } from '../../lib/format'
+import { promiseInput, promiseTimestamp } from '../../lib/paymentPromise'
 import { Modal, Field, inputCls, PrimaryBtn } from '../../components/ui'
 
 export function CustomerModal({
@@ -25,7 +25,8 @@ export function CustomerModal({
     []
   )
   const [flag, setFlag] = useState<'good' | 'bad' | ''>(customer?.flag ?? '')
-  const [promise, setPromise] = useState(customer?.promiseDate ? toDateInput(customer.promiseDate) : '')
+  const originalPromise = customer?.promiseDate ? promiseInput(customer.promiseDate) : ''
+  const [promise, setPromise] = useState(originalPromise)
 
   return (
     <Modal title={customer ? 'ویرایش مشتری' : 'مشتری جدید'} onClose={onClose}>
@@ -83,7 +84,9 @@ export function CustomerModal({
             type,
             family: type === 'retail' && family.trim() ? family.trim() : undefined,
             flag: (flag || null) as 'good' | 'bad' | null,
-            promiseDate: promise ? fromDateInput(promise) : undefined
+            ...(promise === originalPromise ? {} : {
+              promiseDate: promise ? promiseTimestamp(promise) : undefined, promiseSetAt: Date.now()
+            })
           }
           if (customer?.id) await db.customers.update(customer.id, data)
           else {

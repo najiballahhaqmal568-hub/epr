@@ -80,6 +80,8 @@ export interface Customer extends Synced {
   flag?: 'good' | 'bad' | null
   /** وعدهٔ بعدی پرداخت */
   promiseDate?: number
+  /** When this promise was explicitly agreed, independent of other profile edits. */
+  promiseSetAt?: number
   /** تاریخ ثبت مشتری — برای چیدمان «تازه ثبت‌شده» */
   createdAt?: number
   /**
@@ -333,6 +335,8 @@ export interface ExpenseCategory extends Synced {
 export type ExpenseType = 'business' | 'home' | 'personal' | 'withdrawal'
 
 export interface Expense extends Synced {
+  /** Calendar entries have an accounting day, but no reliable transaction time. */
+  dateOnly?: boolean
   cashPostingUuid?: string
   cashReversalUuid?: string
   /** Managed together with the freight payment, never as an independent expense. */

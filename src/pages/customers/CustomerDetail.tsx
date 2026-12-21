@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, accessFlags, type Customer, type Payment } from '../../db'
 import { addPayment, addOpeningDebt, deletePayment, deletePaymentImpact, cancelCustomerReturn, cancelReturnImpact, type CancelReturnImpact } from '../../lib/ops'
-import { fmtMoney, fmtDate, fmtDateShort, parseNum } from '../../lib/format'
+import { fmtMoney, fmtDate, parseNum } from '../../lib/format'
+import { currentPromises, daysLate, promiseLabel, useShopDay } from '../../lib/paymentPromise'
 import { offerUndo } from '../../lib/undo'
 import { Modal, Field, inputCls, PrimaryBtn } from '../../components/ui'
 import { buildCustomerLedger, pageTotals } from '../../lib/ledger'
@@ -57,7 +58,9 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
     [customer.id]
   )
 
-  const c = live ?? customer
+  const today = useShopDay()
+  const c = sales && payments && returns
+    ? currentPromises([live ?? customer], sales, payments, returns)[0] : customer
   // دفتر حساب: هر سند با قرض بعد از آن — تا معلوم شود این عدد از کجا آمد
   const ledger = buildCustomerLedger(sales ?? [], payments ?? [], returns ?? [])
   const ledgerEnd = ledger.length ? ledger[ledger.length - 1].balance : 0
@@ -76,9 +79,9 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
             })()}
           </div>
           {c.promiseDate && c.balance > 0 && (
-            <div className={`party-promise ${c.promiseDate < Date.now() ? 'is-overdue' : ''}`}>
+            <div className={`party-promise ${daysLate(c.promiseDate, today) > 0 ? 'is-overdue' : ''}`}>
               <p className="text-[11px]">وعدهٔ پرداخت</p>
-              <p className="text-sm font-bold">{fmtDateShort(c.promiseDate)}</p>
+              <p className="text-sm font-bold">{promiseLabel(c.promiseDate)}</p>
             </div>
           )}
         </div>

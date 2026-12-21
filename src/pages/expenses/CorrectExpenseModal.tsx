@@ -40,7 +40,8 @@ export function CorrectExpenseModal({ expense, onClose }: { expense: Expense; on
     total > 0 && cash >= 0 && cash <= total && Boolean(dateStr) && Boolean(reason.trim()) && (!needsCreditor || Boolean(creditorId))
 
   const input = (): ExpenseCorrectionInput => ({
-    date: fromDateInput(dateStr),
+    date: dateStr === toDateInput(expense.date) ? expense.date : fromDateInput(dateStr),
+    dateOnly: dateStr === toDateInput(expense.date) ? expense.dateOnly : true,
     amount: total,
     cashPaid: cash,
     ...(credit > 0 ? { creditorId: creditorId !== '' ? Number(creditorId) : undefined } : {}),

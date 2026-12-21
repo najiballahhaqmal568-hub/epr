@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Customer } from '../db'
-import { fmtNum, fmtMoney, fmtDateShort, startOfDay, toLatinDigits, pageOrder, familyPages } from '../lib/format'
+import { fmtNum, fmtMoney, toLatinDigits, pageOrder, familyPages } from '../lib/format'
+import { daysLate, promiseLabel, useShopDay, withCurrentPromises } from '../lib/paymentPromise'
 import { inputCls, Empty } from '../components/ui'
 import FamilyDetail from './customers/FamilyDetail'
 import CustomerModal from './customers/CustomerModal'
@@ -32,7 +33,8 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
     localStorage.setItem('custSort', k)
   }
 
-  const customers = useLiveQuery(() => db.customers.orderBy('name').filter((c) => !c.deleted).toArray(), [])
+  const today = useShopDay()
+  const customers = useLiveQuery(async () => withCurrentPromises(await db.customers.orderBy('name').filter((c) => !c.deleted).toArray()), [])
   const inView = customers?.filter((c) => (c.type ?? 'retail') === view) ?? []
   const filtered = inView.filter(
     (c) =>
@@ -122,7 +124,7 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
   useFlipList(listRef)
 
   const customerRow = (c: Customer) => {
-    const overdue = c.balance > 0 && c.promiseDate && c.promiseDate < startOfDay()
+    const overdue = c.balance > 0 && c.promiseDate && daysLate(c.promiseDate, today) > 0
     return (
       <button key={c.id} data-flip-key={`c${c.id}`} onClick={() => setSelected(c)} className="customer-row">
         <span className="customer-row-main">
@@ -134,8 +136,8 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
           </span>
           {c.bookPage?.trim() && <small className="font-bold">📖 صفحهٔ {c.bookPage.trim()}</small>}
           {c.phone && <small dir="ltr" className="customer-row-phone">{c.phone}</small>}
-          {overdue && <small className="font-bold text-red-700">وعده گذشته: {fmtDateShort(c.promiseDate!)}</small>}
-          {!overdue && c.balance > 0 && c.promiseDate && <small>وعده: {fmtDateShort(c.promiseDate)}</small>}
+          {overdue && <small className="font-bold text-red-700">وعده گذشته: {promiseLabel(c.promiseDate!)}</small>}
+          {!overdue && c.balance > 0 && c.promiseDate && <small>وعده: {promiseLabel(c.promiseDate)}</small>}
         </span>
         <span className="customer-row-amount">
           <strong className={`inventory-money ${c.balance > 0 ? 'text-red-700' : c.balance < 0 ? 'text-teal-700' : ''}`}>{fmtMoney(Math.abs(c.balance))}</strong>

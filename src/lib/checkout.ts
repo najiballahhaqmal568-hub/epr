@@ -1,5 +1,6 @@
 import type { Sale, SaleLine, Variant } from '../db'
-import { fromDateInput, parseNum } from './format'
+import { parseNum } from './format'
+import { promiseTimestamp } from './paymentPromise'
 import { calculateShipping } from './shipping'
 import type { SaleShippingInput } from './ops'
 
@@ -86,7 +87,7 @@ export function buildSale(form: CheckoutForm, facts: SaleFacts, now = Date.now()
     total: reading.total,
     paid: Math.min(paid, reading.total),
     discount: reading.discount > 0 ? reading.discount : undefined,
-    promiseDate: remainder > 0 && facts.promise ? fromDateInput(facts.promise) : undefined,
+    promiseDate: remainder > 0 && facts.promise ? promiseTimestamp(facts.promise) : undefined,
     // the page only means something for credit; a cash sale is not written in the debt book
     bookPage: remainder > 0 && facts.bookPage.trim() ? facts.bookPage.trim() : undefined
   }

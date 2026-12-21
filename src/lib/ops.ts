@@ -225,7 +225,7 @@ export async function addSale(sale: Sale): Promise<number> {
       noNegativeStock: 'موجودی کافی نیست', wholeNumbers: 'مبلغ یا تعداد فروش درست نیست'
     })
     if (remainder > 0 && sale.promiseDate && sale.customerId) {
-      await db.customers.update(sale.customerId, { promiseDate: sale.promiseDate })
+      await db.customers.update(sale.customerId, { promiseDate: sale.promiseDate, promiseSetAt: sale.date })
     }
     const cash = saleCashPaid(sale)
     const cashPostingUuid = cash ? newUuid() : undefined
@@ -2547,6 +2547,7 @@ export async function deleteExpense(expenseId: number): Promise<void> {
 
 export interface ExpenseCorrectionInput {
   date: number
+  dateOnly?: boolean
   amount: number
   /** بخش نقدی؛ باقی مبلغ قرض به طلبکار می‌افتد. */
   cashPaid: number
@@ -2594,6 +2595,7 @@ async function expenseReplacement(current: Expense, input: ExpenseCorrectionInpu
 
   const replacement: Expense = {
     date: input.date,
+    dateOnly: input.dateOnly,
     categoryId: current.categoryId,
     categoryName: current.categoryName,
     amount,
