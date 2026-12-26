@@ -1,7 +1,10 @@
+import FixedContracts from './FixedContracts'
+import { expensesForPeriod } from '../../lib/fixedExpenses'
+import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, type Expense, type ExpenseType } from '../../db'
-import { fmtMoney, fmtDate, startOfDay, startOfMonth } from '../../lib/format'
+import { fmtMoney, fmtDate, fmtDateShort, startOfMonth } from '../../lib/format'
 import { Empty } from '../../components/ui'
 import { TYPE_LABELS, TYPE_COLORS } from './labels'
 import NewExpenseModal from './NewExpenseModal'
@@ -42,10 +45,16 @@ export function ExpenseList({
   // روز انتخاب‌شده از تقویم — فورم مصرف با همان تاریخ باز شود
   const [newPresetDate, setNewPresetDate] = useState<number | undefined>(undefined)
   const monthStart = startOfMonth()
-  const dayStart = startOfDay()
+  const dayStart = useAccountingDay()
 
   const categories = useLiveQuery(() => db.expenseCategories.orderBy('name').filter((c) => !c.deleted).toArray(), [])
-  const expenses = useLiveQuery(() => db.expenses.orderBy('date').reverse().filter((e) => !e.deleted && !e.shopClosed && !(e.shippingPaymentUuid && e.amount === 0)).limit(300).toArray(), [])
+  const expenses = useLiveQuery(async () => {
+    // Keep the whole month for the totals and bound older history on mobile.
+    const month = await expensesForPeriod(monthStart, Number.MAX_SAFE_INTEGER)
+    const older = await db.expenses.where('date').below(monthStart).reverse()
+      .filter(e => !e.deleted && !e.shopClosed).limit(300).toArray()
+    return month.concat(older).filter(e => !e.shopClosed && !(e.shippingPaymentUuid && e.amount === 0))
+  }, [monthStart, dayStart])
   // برداشت‌های شریک به شکل حرکت صندوق ثبت می‌شوند — این‌ها را هم در لیست مصارف نشان بده
   const partnerDraws = useLiveQuery(
     () => db.cashMovements.filter((m) => !m.deleted && m.type === 'withdrawal' && Boolean(m.partnerName)).reverse().sortBy('date'),
@@ -103,6 +112,7 @@ export function ExpenseList({
         </button>
       </div>
 
+      <FixedContracts />
       <DailyExpenseChecklist />
       <ExpenseCreditors />
 
@@ -171,7 +181,7 @@ export function ExpenseList({
       </div>
       {filtered.length === 0 && <Empty text="مصرفی ثبت نشده." hint="نان، کرایه، برق — هر پولی که برای دکان خرج شد اینجا بنویسید تا مفاد درست حساب شود." />}
       {visibleRows.map((e) => (
-        <div key={e.id} className="mb-2 rounded-xl border border-slate-100 bg-white p-3 shadow-sm">
+        <div key={e.id ?? ('contractId' in e ? e.contractId + '-' + e.date : '')} className="mb-2 rounded-xl border border-slate-100 bg-white p-3 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
               <p className="font-bold text-slate-800">
@@ -186,11 +196,11 @@ export function ExpenseList({
                   نقد {fmtMoney(e.cashPaid ?? 0)} · قرض به {e.creditorName}: {fmtMoney(e.creditAmount ?? 0)}
                 </p>
               )}
-              <p className="text-xs text-slate-500">{fmtDate(e.date)}</p>
+              <p className="text-xs text-slate-500">{'contractId' in e ? fmtDateShort(e.date) : fmtDate(e.date)}</p>
             </div>
             <div className="text-left">
               <p className={`font-bold ${TYPE_COLORS[e.type]}`}>{fmtMoney(e.amount)}</p>
-              {!e.partner && (
+              {!e.partner && !('contractId' in e) && (
                 <button className="min-h-11 px-2 text-sm font-bold text-teal-700" aria-label={`جزئیات ${e.categoryName}`} onClick={() => setDetailId(e.id!)}>
                   جزئیات
                 </button>

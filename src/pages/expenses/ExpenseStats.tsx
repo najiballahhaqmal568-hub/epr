@@ -1,6 +1,8 @@
+import { expensesForPeriod } from '../../lib/fixedExpenses'
+import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type ExpenseType } from '../../db'
+import { type ExpenseType } from '../../db'
 import { fmtNum, fmtMoney } from '../../lib/format'
 import { Card } from '../../components/ui'
 import { STATS_PERIODS, periodBounds, periodLabel, type StatsPeriod } from '../../lib/period'
@@ -10,11 +12,12 @@ import { TYPE_LABELS, TYPE_COLORS } from './labels'
 export function ExpenseStats() {
   const [period, setPeriod] = useState<StatsPeriod>('today')
 
+  const today = useAccountingDay()
   const { from, to } = periodBounds(period)
 
   const expenses = useLiveQuery(
-    () => db.expenses.where('date').between(from, to, true, true).filter((e) => !e.deleted && !e.shopClosed).toArray(),
-    [from, to]
+    () => expensesForPeriod(from, to + 1).then(rows => rows.filter(e => !e.shopClosed)),
+    [from, to, today]
   )
 
   const total = expenses?.reduce((s, e) => s + e.amount, 0) ?? 0

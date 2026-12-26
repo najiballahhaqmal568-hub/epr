@@ -92,7 +92,19 @@ export interface Customer extends Synced {
   bookPage?: string
 }
 
+export interface FixedContract {
+  place: string
+  payee: string
+  category: string
+  start: number
+  end: number
+  total: number
+  recordedAt: number
+}
+
 export interface Supplier extends Synced {
+  /** حساب جدا برای هر قرارداد. balance فقط اثر پرداخت‌هاست، مصرف روزانه از قرارداد محاسبه می‌شود. */
+  fixedContract?: FixedContract
   id?: number
   name: string
   phone?: string

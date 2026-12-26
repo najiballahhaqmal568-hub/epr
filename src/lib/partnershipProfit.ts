@@ -1,3 +1,4 @@
+import { expensesForPeriod, rentCategories, calendarDays } from './fixedExpenses'
 import { db, type Supplier } from '../db'
 import { loadCustomerGoodsReceipt } from './customerGoodsReceiptState'
 import { loadDirectTrade } from './directTradeState'
@@ -6,11 +7,11 @@ import { shareAt, shareBoundaries } from './shareSchedule'
 import { allocate, afn } from './ops'
 import { profitSummary, type ProfitInput } from './profit'
 
-async function readTradingRecords(from: number, until: number) {
+async function readTradingRecords(from: number, until: number, now = Date.now()) {
   const [sales, returns, expenses, variants] = await Promise.all([
     db.sales.where('date').between(from, until, true, false).filter(s => !s.deleted).toArray(),
     db.returns.where('date').between(from, until, true, false).toArray(),
-    db.expenses.where('date').between(from, until, true, false).toArray(),
+    expensesForPeriod(from, until, now),
     db.variants.filter(v => !v.deleted).toArray()
   ])
   const tradeIds = new Set(sales.flatMap(s => s.directTrade ? [s.directTrade.uuid] : []))
@@ -36,7 +37,7 @@ export async function previewPartnershipProfit(date: number, now = Date.now()) {
   if (!Number.isFinite(date) || date <= 0 || date > startOfDay(now) || date < startOfDay(earliest)) return null
   const from = Math.max(date, earliest)
   const until = Math.max(from, now + 1)
-  return profitSummary(await readTradingRecords(from, until))
+  return profitSummary(await readTradingRecords(from, until, now))
 }
 
 /**
@@ -64,16 +65,17 @@ export async function partnerTradingSummaries(partners: Supplier[], now = Date.n
   const until = addCalendarDays(now, 1)
   const yearStart = openYear > 0 && openYear < until ? openYear : until
   const starts = partners.map(p => {
-    const start = p.profitShareStart ?? yearStart
+    const start = Math.max(p.profitShareStart ?? yearStart, openYear || 0)
     return Number.isFinite(start) && start > 0 && start < until ? start : undefined
   })
   const from = Math.min(until, ...starts.flatMap(start => start === undefined ? [] : [start]))
-  const records = from < until ? await readTradingRecords(from, until) : undefined
-  const shares = records ? tradingShares(partners, records, from, until, yearStart).shares : []
+  const records = from < until ? await readTradingRecords(from, until, now) : undefined
+  const shares = records ? tradingShares(partners, records, from, until, yearStart) : undefined
   return partners.map((partner, index) => {
     const start = starts[index]
     const summary = records && start !== undefined ? profitForPeriod(records, start, until) : undefined
-    return { partner, start, summary, share: shares[index] }
+    return { partner, start, summary, share: shares?.shares[index], days: start ? calendarDays(start, now) : 0,
+      rentShare: shares?.rentShares[index] ?? 0, otherExpenseShare: shares?.otherExpenseShares[index] ?? 0 }
   })
 }
 
@@ -92,11 +94,13 @@ function tradingShares(partners: Supplier[], records: ProfitInput, from: number,
   const dates = [legacyStart, ...shareBoundaries(partners)]
   const boundaries = [...new Set([from, ...dates.filter(date => date > from && date < until), until])].sort((a, b) => a - b)
   const shares = partners.map(() => 0)
+  const rentShares = partners.map(() => 0)
+  const otherExpenseShares = partners.map(() => 0)
   let tradingProfit = 0
   for (let i = 0; i < boundaries.length - 1; i++) {
     const start = boundaries[i]
     const end = boundaries[i + 1]
-    const { netProfit } = profitForPeriod(records, start, end)
+    const { netProfit, businessExpenses } = profitForPeriod(records, start, end)
     const net = afn(netProfit)
     tradingProfit += net
     const datedWeights = partners.map(p => p.profitShareStart !== undefined ? shareAt(p, start) : 0)
@@ -104,10 +108,20 @@ function tradingShares(partners: Supplier[], records: ProfitInput, from: number,
     const legacyTotal = legacyWeights.reduce((sum, share) => sum + share, 0)
     const available = Math.max(0, 100 - datedWeights.reduce((sum, share) => sum + share, 0))
     const scale = start < legacyStart ? 0 : legacyTotal > available ? available / legacyTotal : 1
-    const parts = split(net, datedWeights.map((weight, index) => weight + legacyWeights[index] * scale))
-    parts.forEach((part, index) => { shares[index] += part })
+    const weights = datedWeights.map((weight, index) => weight + legacyWeights[index] * scale)
+    // Informational only. The net above already includes all business expenses.
+    const rent = records.expenses.reduce((sum, row) =>
+      row.date >= start && row.date < end && 'contractId' in row && rentCategories.includes(row.categoryName)
+        ? sum + row.amount : sum, 0)
+    const rentParts = split(rent, weights)
+    const otherParts = split(businessExpenses - rent, weights)
+    split(net, weights).forEach((part, index) => {
+      shares[index] += part
+      rentShares[index] += rentParts[index]
+      otherExpenseShares[index] += otherParts[index]
+    })
   }
-  return { shares, tradingProfit, legacyWeights: legacyAt(until - 1) }
+  return { shares, rentShares, otherExpenseShares, tradingProfit, legacyWeights: legacyAt(until - 1) }
 }
 
 function split(profit: number, weights: number[]): number[] {

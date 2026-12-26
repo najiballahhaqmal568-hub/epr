@@ -1,14 +1,16 @@
+import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import type { Supplier } from '../../db'
-import { fmtDateShort, fmtMoney, fmtShare } from '../../lib/format'
+import { fmtDateShort, fmtMoney, fmtShare, fmtNum } from '../../lib/format'
 import { partnerTradingSummaries } from '../../lib/partnershipProfit'
 
 export default function PartnerProfitDetails({ partners, canAct }: { partners: Supplier[]; canAct: boolean }) {
   const [open, setOpen] = useState(true)
   const [capitalPartner, setCapitalPartner] = useState<Supplier | null>(null)
-  const rows = useLiveQuery(() => open ? partnerTradingSummaries(partners) : undefined, [open, partners])
+  const today = useAccountingDay()
+  const rows = useLiveQuery(() => open ? partnerTradingSummaries(partners) : undefined, [open, partners, today])
 
   return (
     <>
@@ -17,7 +19,7 @@ export default function PartnerProfitDetails({ partners, canAct }: { partners: S
         {open && (
           <div className="space-y-2 pb-1">
             {!rows && <p role="status" className="text-sm text-[#DCE3F3]">در حال خواندن حساب شرکا…</p>}
-            {rows?.map(({ partner, start, summary, share }) => (
+            {rows?.map(({ partner, start, summary, share, days, rentShare, otherExpenseShare }) => (
               <article key={partner.id} aria-label={partner.name} className="rounded-2xl bg-white/10 px-3.5 py-3">
                 <h2 className="break-words text-sm font-bold text-white">
                   {partner.name} <span className="text-[#F3C46B]">· {fmtShare(partner.share ?? 0)}</span>
@@ -31,11 +33,13 @@ export default function PartnerProfitDetails({ partners, canAct }: { partners: S
                   <>
                     <p className="mt-1 text-xs text-[#DCE3F3]">
                       {partner.profitShareStart === undefined ? 'از آغاز سال شراکت، ' : 'از '}
-                      {fmtDateShort(start)} تا امروز
+                      {fmtDateShort(start)} تا امروز · {fmtNum(days)} روز
                     </p>
                     <dl className="mt-2 space-y-1.5 text-sm text-[#DCE3F3]">
                       <ProfitRow label="مفاد فروش پس از برگشتی‌ها" value={summary.grossProfit} />
                       <ProfitRow label="مصارف تجارت" value={summary.businessExpenses} />
+                      {rentShare > 0 && <ProfitRow label="سهم شریک از کرایهٔ قراردادها" value={rentShare} />}
+                      <ProfitRow label={rentShare > 0 ? "سهم شریک از سایر مصارف" : "سهم شریک از مصارف"} value={otherExpenseShare} />
                       <ProfitRow label={summary.netProfit < 0 ? 'زیان خالص دوره' : 'مفاد خالص دوره'} value={Math.abs(summary.netProfit)} />
                       <ProfitRow label={share < 0 ? 'سهم شریک از زیان' : 'سهم شریک از مفاد'} value={Math.abs(share)}
                         className={`border-t border-white/15 pt-2 font-bold ${share < 0 ? 'text-[#FFB0A3]' : 'text-[#7FD8B0]'}`} />

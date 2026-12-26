@@ -27,7 +27,7 @@ export function NewPurchaseModal({ onClose }: { onClose: () => void }) {
   const suppliers = useLiveQuery(() => db.suppliers.orderBy('name').filter((x) => !x.deleted).toArray(), [])
   const products = useLiveQuery(() => db.products.filter((p) => !p.deleted).toArray(), [])
   const variants = useLiveQuery(() => db.variants.filter((v) => !v.deleted).toArray(), [])
-  const vendors = suppliers?.filter((s) => s.kind !== 'sarraf' && s.kind !== 'partner')
+  const vendors = suppliers?.filter((s) => s.kind !== 'sarraf' && s.kind !== 'partner' && !s.fixedContract)
   const sarrafs = suppliers?.filter((s) => s.kind === 'sarraf')
 
   const productMap = new Map<number, Product>()

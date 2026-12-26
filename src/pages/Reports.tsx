@@ -1,3 +1,5 @@
+import { expensesForPeriod } from '../lib/fixedExpenses'
+import { useAccountingDay } from '../lib/useAccountingDay'
 import { useState } from 'react'
 import { productProfits, profitSummary } from '../lib/profit'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -56,16 +58,17 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
       break
     case 'custom':
       from = fromDateInput(fromStr) - 12 * 3600000
-      to = fromDateInput(toStr) + 12 * 3600000
+      to = fromDateInput(toStr) + 12 * 3600000 - 1
       break
   }
+  const today = useAccountingDay()
   const now = Date.now()
   const directReview = useDirectTradeReview()
   const receiptReview = useCustomerGoodsReceiptReview()
 
   const sales = useLiveQuery(() => db.sales.where('date').between(from, to, true, true).filter((s) => !s.deleted).toArray(), [from, to])
   const purchases = useLiveQuery(() => db.purchases.where('date').between(from, to, true, true).filter((p) => !p.deleted).toArray(), [from, to])
-  const expenses = useLiveQuery(() => db.expenses.where('date').between(from, to, true, true).filter((e) => !e.deleted && !e.shopClosed).toArray(), [from, to])
+  const expenses = useLiveQuery(() => expensesForPeriod(from, to + 1).then(rows => rows.filter(e => !e.shopClosed)), [from, to, today])
   const payments = useLiveQuery(() => db.payments.where('date').between(from, to, true, true).filter((p) => !p.deleted).toArray(), [from, to])
   const returns = useLiveQuery(() => db.returns.where('date').between(from, to, true, true).filter((r) => !r.deleted).toArray(), [from, to])
   const variants = useLiveQuery(() => db.variants.filter((v) => !v.deleted).toArray(), [])
@@ -78,7 +81,7 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
   }, [from, to])
   const prevSpan = Math.max(1, Math.min(to, now) - from)
   const prevReturns = useLiveQuery(() => db.returns.where('date').between(from - prevSpan, from, true, false).filter((r) => !r.deleted).toArray(), [from, prevSpan])
-  const prevExpenses = useLiveQuery(() => db.expenses.where('date').between(from - prevSpan, from, true, false).filter((e) => !e.deleted && !e.shopClosed).toArray(), [from, prevSpan])
+  const prevExpenses = useLiveQuery(() => expensesForPeriod(from - prevSpan, from).then(rows => rows.filter(e => !e.shopClosed)), [from, prevSpan])
 
   const variantMap = new Map<number, Variant>()
   variants?.forEach((v) => variantMap.set(v.id!, v))

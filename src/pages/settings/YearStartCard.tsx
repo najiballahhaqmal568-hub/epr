@@ -108,13 +108,13 @@ function YearStartWizard({ onClose }: { onClose: () => void }) {
             {nums.inTransit > 0 && <Line label="جنس در راه" value={nums.inTransit} hint="خریده شده، هنوز به گدام نرسیده — مال دکان است" />}
             <Line label="پول نقد در صندوق" value={nums.cash} hint="در «مصارف ← صندوق ← تصفیه صندوق»" />
             <Line label="طلب از مشتریان" value={nums.receivables} hint="در «مشتریان ← قرض قبلی»" />
-            <Line label="قرض ما به تأمین‌کنندگان" value={nums.payables} red hint="در «خرید ← تأمین‌کنندگان»" />
+            <Line label="قرض تأمین‌کنندگان و مصارف" value={nums.payables} red hint="در بخش حساب‌ها" />
             <Line label="قرض ما از اشخاص" value={nums.loans} red hint="در «خرید ← قرض‌دهنده‌ها»" />
             {nums.unpaidLanding > 0 && (
               <Line label="مصارف رسیدنِ پرداخت‌نشده" value={nums.unpaidLanding} red hint="کرایه و حمالی که هنوز نداده‌اید" />
             )}
             {nums.customerCredits > 0 && <Line label="پیش‌پرداخت مشتریان" value={nums.customerCredits} red />}
-            {nums.supplierCredits > 0 && <Line label="پیشکی ما نزد تأمین‌کننده" value={nums.supplierCredits} />}
+            {nums.supplierCredits > 0 && <Line label="پیشکی خرید و قراردادها" value={nums.supplierCredits} />}
           </div>
           <div className="mt-3 flex items-center justify-between rounded-xl bg-teal-50 p-3">
             <span className="font-bold text-slate-700">دارایی خالص امروز</span>
@@ -296,8 +296,8 @@ function YearStartWizard({ onClose }: { onClose: () => void }) {
             {nums.inTransit > 0 && <Line label="جنس در راه" value={nums.inTransit} />}
             <Line label="پول صندوق" value={nums.cash} />
             <Line label="طلب از مشتریان" value={nums.receivables} />
-            {nums.supplierCredits > 0 && <Line label="پیشکی نزد تأمین‌کننده" value={nums.supplierCredits} />}
-            <Line label="قرض ما به تأمین‌کنندگان" value={nums.payables} red />
+            {nums.supplierCredits > 0 && <Line label="پیشکی خرید و قراردادها" value={nums.supplierCredits} />}
+            <Line label="قرض تأمین‌کنندگان و مصارف" value={nums.payables} red />
             <Line label="قرض ما از اشخاص" value={nums.loans} red />
             {nums.unpaidLanding > 0 && <Line label="مصارف رسیدنِ پرداخت‌نشده" value={nums.unpaidLanding} red />}
             {nums.customerCredits > 0 && <Line label="پیش‌پرداخت مشتریان" value={nums.customerCredits} red />}

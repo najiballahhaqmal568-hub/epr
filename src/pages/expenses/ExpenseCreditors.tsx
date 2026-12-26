@@ -1,3 +1,5 @@
+import { accrued, balanceToday, payableLimit, voidContract } from '../../lib/fixedExpenses'
+import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, type Supplier } from '../../db'
@@ -8,7 +10,7 @@ import {
   type ExpenseSettlementExcessMode,
   type LenderGoodsLine
 } from '../../lib/ops'
-import { fmtDate, fmtMoney, fmtNum, parseNum } from '../../lib/format'
+import { fmtDate, fmtDateShort, fmtMoney, fmtNum, parseNum } from '../../lib/format'
 import { SIDE_LABEL, SIDE_TONE, afterThis, changeWord, headline, netOfCreditor, sideOf, withAfter } from '../../lib/accountWords'
 import VariantSearchPicker from '../../components/VariantSearchPicker'
 import { Field, inputCls, Modal, PrimaryBtn } from '../../components/ui'
@@ -16,7 +18,7 @@ import { Field, inputCls, Modal, PrimaryBtn } from '../../components/ui'
 export default function ExpenseCreditors() {
   const [detail, setDetail] = useState<Supplier | null>(null)
   const creditors = useLiveQuery(
-    () => db.suppliers.filter((x) => !x.deleted && x.kind === 'expenseCreditor').toArray(),
+    () => db.suppliers.filter((x) => !x.deleted && x.kind === 'expenseCreditor' && !x.fixedContract).toArray(),
     []
   )
   const total = creditors?.reduce((sum, creditor) => sum + Math.max(0, creditor.balance), 0) ?? 0
@@ -69,6 +71,12 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
     () => db.expenses.filter((e) => !e.deleted && e.creditorId === creditor.id && (e.creditAmount ?? 0) > 0).reverse().sortBy('date'),
     [creditor.id]
   )
+  const deliveries = useLiveQuery(async () => {
+    if (!creditor.fixedContract) return new Map<string, string>()
+    const sales = await db.sales.filter(s => !s.deleted && s.expenseCreditorId === creditor.id && !!s.groupUuid).toArray()
+    return new Map(sales.map(s => [s.groupUuid!, s.lines.map(l =>
+      `${l.productName} ${l.size} ${l.color} · ${fmtNum(l.qty)} جوره × ${fmtMoney(l.unitPrice)}`).join('، ')]))
+  }, [creditor.id])
   const options = useLiveQuery(async () => {
     const [products, variants] = await Promise.all([
       db.products.filter((p) => !p.deleted).toArray(),
@@ -87,7 +95,11 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
   }, [])
 
   const current = live ?? creditor
-  const debt = Math.max(0, current.balance)
+  const today = useAccountingDay()
+  const contract = current.fixedContract
+  const debt = payableLimit(current)
+  const due = balanceToday(current, today)
+  const contractPaid = contract ? Math.min(contract.total, -current.balance) : 0
   const goodsTotal = lines.reduce((sum, line) => sum + line.qty * line.unitPrice, 0)
   const excess = Math.max(0, goodsTotal - debt)
 
@@ -102,16 +114,28 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
   }
 
   return (
-    <Modal title={'طلبکار مصارف — ' + current.name} onClose={onClose}>
+    <Modal title={contract ? contract.place + ' · ' + contract.payee : 'طلبکار مصارف — ' + current.name} onClose={onClose}>
       {error && <p className="mb-3 rounded-lg bg-red-50 p-2 text-sm font-bold text-red-600">{error}</p>}
-      <div className="mb-3 rounded-xl bg-slate-50 p-3 text-center">
+      {contract && (
+        <div className="mb-2 space-y-1 rounded-xl bg-teal-50 p-3 text-sm text-teal-950">
+          <p className="font-bold">{contract.category} · {fmtDateShort(contract.start)} تا {fmtDateShort(contract.end)}</p>
+          <p>کل قرارداد: {fmtMoney(contract.total)}</p>
+          <p>مصرف تا امروز: {fmtMoney(accrued(contract, today))}</p>
+          <p>پرداخت بابت قرارداد: {fmtMoney(contractPaid)}</p>
+          <p>باقی کل قرارداد: {fmtMoney(debt)}</p>
+          {contract.total + current.balance < 0 && <p>طلب مازاد از شخص: {fmtMoney(-current.balance - contract.total)}</p>}
+          <p className="font-bold">{due > 0 ? 'بدهی تا امروز' : 'پیش‌پرداخت مصرف‌نشده'}: {fmtMoney(Math.abs(accrued(contract, today) - contractPaid))}</p>
+          {debt > 0 && <p>پرداخت بیشتر از بدهی امروز، پیش‌پرداخت روزهای آینده است.</p>}
+        </div>
+      )}
+      {!contract && <div className="mb-3 rounded-xl bg-slate-50 p-3 text-center">
         {(() => {
           const h = headline(netOfCreditor(current.balance))
           return <><p className="text-xs text-slate-500">{h.label}</p><p className={'text-2xl font-bold ' + h.tone}>{h.amount}</p></>
         })()}
-      </div>
+      </div>}
 
-      {debt > 0 && (
+      {debt > 0 && !accessFlags.readOnly && (
         <div className="mb-3 grid grid-cols-2 gap-2">
           <button className="rounded-xl bg-[var(--action)] py-2 font-bold text-white" onClick={() => { setMode(mode === 'cash' ? 'none' : 'cash'); reset() }}>
             پول دادیم
@@ -149,7 +173,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
 
       {mode === 'goods' && (
         <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
-          <p className="mb-2 text-xs text-amber-800">قیمت توافقی از قرض کم می‌شود و فایدهٔ کفش در راپور امروز، ماه و سال می‌آید.</p>
+          <p className="mb-2 text-xs text-amber-800">قیمت توافقی از {contract ? 'باقی کل قرارداد' : 'قرض'} کم می‌شود. فایده یا زیان کفش در راپور امروز حساب می‌شود.</p>
           <Field label="کفش موجود در گدام *">
             <VariantSearchPicker
               options={options}
@@ -235,9 +259,15 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
         </div>
       )}
 
-      <p className="mb-2 font-bold text-slate-700">دفتر حساب مصرف</p>
+      <p className="mb-2 font-bold text-slate-700">{contract ? 'پرداخت‌های قرارداد' : 'دفتر حساب مصرف'}</p>
+      {contract && !accessFlags.readOnly && payments?.length === 0 && <button className="min-h-11 text-sm font-bold text-red-700"
+        onClick={async () => {
+          if (!confirm('قرارداد اشتباه بوده و تمام مصارف روزانهٔ آن برگشت شود؟')) return
+          try { await voidContract(current.id!); onClose() }
+          catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+        }}>ابطال قرارداد اشتباه</button>}
       {withAfter([...(expenses ?? []).map((e) => ({ date: e.date, label: e.categoryName, change: -(e.creditAmount ?? 0), kind: 'expense' as const, id: e.id!, note: e.note })),
-        ...(payments ?? []).map((p) => ({ date: p.date, label: p.expenseCreditorSettlement === 'goods' ? 'پرداخت با کفش' : 'پرداخت نقدی', change: p.amount, kind: 'payment' as const, id: p.id!, note: p.note }))], netOfCreditor(current.balance))
+        ...(payments ?? []).map((p) => ({ date: p.date, label: p.expenseCreditorSettlement === 'goods' ? 'پرداخت با کفش' : 'پرداخت نقدی', change: p.amount, kind: 'payment' as const, id: p.id!, note: [p.note, p.groupUuid && deliveries?.get(p.groupUuid)].filter(Boolean).join(' · ') }))], netOfCreditor(current.balance))
         .reverse()
         .map((row) => (
           <div key={row.kind + '-' + row.id} className="mb-2 rounded-lg bg-slate-50 p-2 text-sm">
@@ -249,9 +279,9 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
               </div>
               <div className="shrink-0 text-left">
                 <p className="font-bold text-slate-800">{fmtMoney(Math.abs(row.change))}</p>
-                {row.after !== undefined
+                {!contract && (row.after !== undefined
                   ? <p className={'text-xs font-bold ' + SIDE_TONE[sideOf(row.after)]}>{afterThis(row.after)}</p>
-                  : <p className="text-xs text-slate-500">{changeWord(row.change)}</p>}
+                  : <p className="text-xs text-slate-500">{changeWord(row.change)}</p>)}
               </div>
             </div>
             {row.kind === 'payment' && !accessFlags.readOnly && (

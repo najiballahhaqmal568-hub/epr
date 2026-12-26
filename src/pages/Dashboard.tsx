@@ -1,8 +1,10 @@
+import { balanceToday, expensesForPeriod } from '../lib/fixedExpenses'
+import { useAccountingDay } from '../lib/useAccountingDay'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, type Customer, type Sale, type Variant } from '../db'
 import { netWorth } from '../lib/networth'
-import { addCalendarDays, fmtDayLabel, fmtMoney, fmtNum, startOfDay, startOfMonth, startOfYear } from '../lib/format'
+import { addCalendarDays, fmtDayLabel, fmtMoney, fmtNum, startOfMonth, startOfYear } from '../lib/format'
 import { daysLeftInMonth, expenseAlert, profitSummary } from '../lib/profit'
 import MonthProfitModal from './dashboard/MonthProfitModal'
 import DailyCloseModal from './dashboard/DailyCloseModal'
@@ -74,7 +76,7 @@ export default function Dashboard({
   isStaff?: boolean
   pendingExpenseCount: number
 }) {
-  const dayStart = startOfDay()
+  const dayStart = useAccountingDay()
   const directReview = useDirectTradeReview()
   const receiptReview = useCustomerGoodsReceiptReview()
   const sales = useLiveQuery(
@@ -91,7 +93,7 @@ export default function Dashboard({
   const suppliers = useLiveQuery(() => db.suppliers.filter((row) => !row.deleted).toArray(), [])
   // امروز صندوق شمرده شده؟ (برای کارت صبح)
   const countedToday = useLiveQuery(() => db.reconciliations.where('date').aboveOrEqual(dayStart).filter((row) => !row.deleted).count(), [dayStart])
-  const worth = useLiveQuery(() => netWorth(), [])
+  const worth = useLiveQuery(() => netWorth(), [dayStart])
   // مفاد خالص این ماه و همین وقت ماه گذشته — همان فورمول راپورها (lib/profit.ts)
   const monthStart = startOfMonth()
   const prevStart = startOfMonth(monthStart - 1)
@@ -102,10 +104,10 @@ export default function Dashboard({
     const [sales, returns, expenses] = await Promise.all([
       db.sales.where('date').aboveOrEqual(loadFrom).toArray(),
       db.returns.where('date').aboveOrEqual(loadFrom).toArray(),
-      db.expenses.where('date').aboveOrEqual(loadFrom).toArray()
+      expensesForPeriod(loadFrom, Number.MAX_SAFE_INTEGER)
     ])
     return { sales, returns, expenses }
-  }, [loadFrom])
+  }, [loadFrom, dayStart])
 
   const variantMap = new Map<number, Variant>()
   variants?.forEach((variant) => variantMap.set(variant.id!, variant))
@@ -177,7 +179,7 @@ export default function Dashboard({
   const heroState: HeroState = isStaff ? 'today' : !month || !prefs ? 'loading' : 'month'
   const yesterdayPending = closeDay !== null && closeDay !== dayStart
   const debtors = (customers ?? []).filter((c) => c.balance > 0).length
-  const owedSuppliers = (suppliers ?? []).filter((x) => x.kind !== 'partner' && x.kind !== 'lender' && x.balance > 0).length
+  const owedSuppliers = (suppliers ?? []).filter((x) => x.kind !== 'partner' && x.kind !== 'lender' && balanceToday(x) > 0).length
   const owedLenders = (suppliers ?? []).filter((x) => x.kind === 'lender' && x.balance > 0).length
   const partners = useMemo(() => (suppliers ?? []).filter(x => x.kind === 'partner'), [suppliers])
   const actionFor = (key: string) => () => {

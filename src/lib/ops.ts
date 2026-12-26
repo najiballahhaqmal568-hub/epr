@@ -1,3 +1,4 @@
+import { payableLimit } from './fixedExpenses'
 import { applyRebuiltCosts, historicalCostRevision, landedUnitCost, weightedCost } from './costing'
 import { hasShopRecords, mergeShopRecords } from './backupMerge'
 import { applyDocument, effectsOf } from './effects'
@@ -378,7 +379,7 @@ export async function addPurchase(purchase: Purchase): Promise<number> {
     // اگر اینجا اجازه داده شود، موجودی‌اش نه از سند خرید می‌آید و نه از سند رسید.
     if (purchase.received === true) throw new Error('خرید نو نمی‌تواند «رسیده» ثبت شود')
     const supplier = await db.suppliers.get(purchase.supplierId)
-    if (!supplier || supplier.deleted || supplier.kind === 'partner' || supplier.kind === 'sarraf')
+    if (!supplier || supplier.deleted || supplier.fixedContract || supplier.kind === 'partner' || supplier.kind === 'sarraf')
       throw new Error('تأمین‌کنندهٔ فعال را انتخاب کنید')
     for (const line of purchase.lines) {
       const v = await db.variants.get(line.variantId)
@@ -1572,7 +1573,7 @@ export async function addPayment(payment: Payment): Promise<number> {
       await db.customers.update(payment.partyId, { balance: c.balance - payment.amount })
     } else {
       const s = await db.suppliers.get(payment.partyId)
-      if (!s || s.deleted) throw new Error('فروشنده یافت نشد')
+      if (!s || s.deleted || s.fixedContract) throw new Error('فروشنده یافت نشد')
       await db.suppliers.update(payment.partyId, { balance: s.balance - payment.amount })
       if (payment.via === 'sarraf') {
         if (!payment.sarrafId) throw new Error('صراف را انتخاب کنید')
@@ -2335,7 +2336,7 @@ export async function addExpense(expense: Expense, partnerName?: string | null):
     if (creditAmount > 0) {
       if (!expense.creditorId) throw new Error('طلبکار مصرف را انتخاب کنید')
       const creditor = await db.suppliers.get(expense.creditorId)
-      if (!creditor || creditor.deleted || creditor.kind === 'partner') throw new Error('طلبکار مصرف یافت نشد')
+      if (!creditor || creditor.deleted || creditor.fixedContract || creditor.kind === 'partner') throw new Error('طلبکار مصرف یافت نشد')
       expense.creditorName = creditor.name
       await db.suppliers.update(expense.creditorId, { balance: creditor.balance + creditAmount })
     }
@@ -2370,11 +2371,11 @@ export async function payExpenseCreditorCash(
   box = SHOP_BOX
 ): Promise<number> {
   amount = afn(amount)
-  if (amount <= 0) throw new Error('مبلغ پرداخت باید بیشتر از صفر باشد')
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('مبلغ پرداخت باید بیشتر از صفر باشد')
   return db.transaction('rw', db.payments, db.suppliers, db.cashMovements, async () => {
     const creditor = await db.suppliers.get(creditorId)
     if (!creditor || creditor.deleted || creditor.kind === 'partner') throw new Error('طلبکار مصرف یافت نشد')
-    const debt = Math.max(0, afn(creditor.balance))
+    const debt = afn(payableLimit(creditor))
     if (debt <= 0) throw new Error('به این شخص قرض مصرف باقی نمانده است')
     if (amount > debt) throw new Error('پرداخت نقدی بیشتر از قرض باقی‌مانده است')
     await db.suppliers.update(creditorId, { balance: creditor.balance - amount })
@@ -2419,8 +2420,9 @@ export async function payExpenseCreditorGoods(
   return db.transaction('rw', [db.sales, db.payments, db.variants, db.suppliers, db.cashMovements], async () => {
     const creditor = await db.suppliers.get(creditorId)
     if (!creditor || creditor.deleted || creditor.kind === 'partner') throw new Error('طلبکار مصرف یافت نشد')
-    const debt = Math.max(0, afn(creditor.balance))
+    const debt = afn(payableLimit(creditor))
     if (debt <= 0) throw new Error('به این شخص قرض مصرف باقی نمانده است')
+    if (!Number.isSafeInteger(total) || total <= 0) throw new Error('مبلغ کفش معتبر نیست')
     const excess = Math.max(0, total - debt)
     const paymentAmount = excess > 0 && excessMode === 'cash' ? debt : total
 
@@ -2504,11 +2506,11 @@ export async function payExpenseWithGoods(input: {
     if (creditorId === undefined) {
       const name = input.personName?.trim()
       if (!name) throw new Error('نام کسی که کفش را بابت کارش برد بنویسید')
-      const same = await db.suppliers.filter((x) => !x.deleted && x.kind === 'expenseCreditor' && x.name.trim() === name).first()
+      const same = await db.suppliers.filter((x) => !x.deleted && x.kind === 'expenseCreditor' && !x.fixedContract && x.name.trim() === name).first()
       creditorId = same?.id ?? ((await db.suppliers.add({ name, balance: 0, kind: 'expenseCreditor' })) as number)
     }
     const creditor = await db.suppliers.get(creditorId)
-    if (!creditor || creditor.deleted || creditor.kind !== 'expenseCreditor') throw new Error('حساب طلبکار مصرف یافت نشد')
+    if (!creditor || creditor.deleted || creditor.fixedContract || creditor.kind !== 'expenseCreditor') throw new Error('حساب طلبکار مصرف یافت نشد')
     const amount = afn(input.lines.reduce((sum, line) => sum + line.qty * afn(line.unitPrice), 0))
     const expenseId = await addExpense({
       date,
@@ -2623,7 +2625,7 @@ async function expenseReplacement(current: Expense, input: ExpenseCorrectionInpu
     const creditorId = input.creditorId ?? current.creditorId
     if (!creditorId) throw new Error('طلبکار مصرف را انتخاب کنید')
     const creditor = await db.suppliers.get(creditorId)
-    if (!creditor || creditor.deleted || creditor.kind === 'partner') throw new Error('طلبکار مصرف یافت نشد')
+    if (!creditor || creditor.deleted || creditor.fixedContract || creditor.kind === 'partner') throw new Error('طلبکار مصرف یافت نشد')
     replacement.creditorId = creditor.id!
     replacement.creditorName = creditor.name
   }

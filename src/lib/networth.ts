@@ -1,3 +1,4 @@
+import { balanceToday } from './fixedExpenses'
 /**
  * «دارایی خالص» — یک جا، برای همه.
  *
@@ -75,9 +76,9 @@ export function computeNetWorth(input: NetWorthInput): NetWorth {
   const cash = movements.reduce((s, m) => s + m.amount, 0)
   const receivables = customers.reduce((s, c) => s + Math.max(0, c.balance), 0)
   const customerCredits = customers.reduce((s, c) => s + Math.max(0, -c.balance), 0)
-  const supplierCredits = owed.reduce((s, x) => s + Math.max(0, -x.balance), 0)
-  const payables = owed.filter((x) => x.kind !== 'lender').reduce((s, x) => s + Math.max(0, x.balance), 0)
-  const loans = owed.filter((x) => x.kind === 'lender').reduce((s, x) => s + Math.max(0, x.balance), 0)
+  const supplierCredits = owed.reduce((s, x) => s + Math.max(0, -balanceToday(x)), 0)
+  const payables = owed.filter((x) => x.kind !== 'lender').reduce((s, x) => s + Math.max(0, balanceToday(x)), 0)
+  const loans = owed.filter((x) => x.kind === 'lender').reduce((s, x) => s + Math.max(0, balanceToday(x)), 0)
   const unpaidLanding = purchases.reduce((s, p) => s + landingUnpaidOf(p), 0)
 
   const assets = afn(

@@ -1,3 +1,4 @@
+import { expensesForPeriod } from '../../lib/fixedExpenses'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db'
@@ -26,7 +27,7 @@ export default function DailyCloseModal({ day, readyTradeUuids, readyReceiptUuid
     const [sales, returns, expenses, payments, variants, movements] = await Promise.all([
       db.sales.where('date').between(day, end, true, false).toArray(),
       db.returns.where('date').between(day, end, true, false).toArray(),
-      db.expenses.where('date').between(day, end, true, false).toArray(),
+      expensesForPeriod(day, end),
       db.payments.where('date').between(day, end, true, false).toArray(),
       db.variants.toArray(),
       db.cashMovements.toArray()

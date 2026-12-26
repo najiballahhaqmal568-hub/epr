@@ -1,7 +1,8 @@
+import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db } from '../../db'
-import { fmtShare, fmtMoney, fmtDate, fmtDateShort, toDateInput, fromDateInput } from '../../lib/format'
+import { fmtNum, fmtShare, fmtMoney, fmtDate, fmtDateShort, toDateInput, fromDateInput } from '../../lib/format'
 import { Modal, Field, inputCls, PrimaryBtn, Card } from '../../components/ui'
 import { addPartnerWithdrawal, afn } from '../../lib/ops'
 import PartnershipDateField from '../../components/PartnershipDateField'
@@ -9,7 +10,7 @@ import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import { netWorth } from '../../lib/networth'
 import { addPartner, setPartnerCapital, setPartnerShare, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
 import { parseNum } from '../../lib/format'
-import { partnershipProfitShares } from '../../lib/partnershipProfit'
+import { partnerTradingSummaries, partnershipProfitShares } from '../../lib/partnershipProfit'
 import Row from './Row'
 
 /**
@@ -41,7 +42,9 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
     () => db.expenses.filter((e) => e.type === 'home' || e.type === 'personal').toArray(),
     []
   )
-  const nw = useLiveQuery(() => netWorth(), [])
+  const today = useAccountingDay()
+  const breakdown = useLiveQuery(() => partners?.length ? partnerTradingSummaries(partners) : [], [partners, today])
+  const nw = useLiveQuery(() => netWorth(), [today])
   const yearStart = useLiveQuery(async () => Number((await db.settings.get('partnershipStart'))?.value ?? 0), [])
   const closedThrough = useLiveQuery(async () => Number((await db.settings.get('partnershipClosedThrough'))?.value ?? 0), [])
   const conversions = useLiveQuery(() => historyFor
@@ -123,7 +126,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
           </p>
         </div>
       )}
-      {partners?.map((p) => (
+      {partners?.map((p, i) => (
         <div key={p.id} className="mb-2 rounded-xl bg-slate-50 p-3">
           <div className="flex items-center justify-between">
             <p className="font-bold text-slate-800">
@@ -133,6 +136,16 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
           </div>
           {p.profitShareStart !== undefined && (
             <p className="mt-1 text-xs text-slate-500">شروع سهم در مفاد و مصارف: {fmtDateShort(p.profitShareStart)}</p>
+          )}
+          {breakdown?.[i]?.partner.id === p.id && breakdown?.[i]?.summary && (
+            <details className="mt-2 text-sm text-slate-700">
+              <summary className="cursor-pointer font-bold">سهم مصارف و مفاد · {fmtNum(breakdown[i].days)} روز</summary>
+              <p>از {fmtDateShort(breakdown[i].start!)} تا امروز</p>
+              <p>سهم کرایهٔ قراردادها: {fmtMoney(breakdown[i].rentShare)}</p>
+              <p>سهم سایر مصارف: {fmtMoney(breakdown[i].otherExpenseShare)}</p>
+              <p>سهم مفاد خالص تجارت: {fmtMoney(breakdown[i].share!)}</p>
+              <p className="text-xs">این مصارف قبلاً از مفاد کم شده‌اند.</p>
+            </details>
           )}
           {!!p.shareHistory?.length && (
             <details className="mt-2 text-sm text-slate-700">
@@ -472,8 +485,8 @@ function SettleModal({
         {inTransit > 0 && <Row label="جنس در راه (خریده، هنوز نرسیده)" value={fmtMoney(inTransit)} />}
         <Row label="پول صندوق" value={fmtMoney(cash)} />
         <Row label="طلب از مشتریان" value={fmtMoney(receivables)} />
-        {supplierCredits > 0 && <Row label="طلب ما از تأمین‌کنندگان (پیشکی)" value={fmtMoney(supplierCredits)} />}
-        <Row label="قرض ما (تأمین‌کننده/صراف)" value={fmtMoney(payables)} red />
+        {supplierCredits > 0 && <Row label="پیشکی نزد تأمین‌کنندگان و بابت قراردادها" value={fmtMoney(supplierCredits)} />}
+        <Row label="قرض ما با مصارف پرداخت‌نشده" value={fmtMoney(payables)} red />
         {customerCredits > 0 && <Row label="پیش‌پرداخت مشتریان (قرض ما)" value={fmtMoney(customerCredits)} red />}
         <Row label="برداشت‌ها و مصارف خانه/شخصی در سال" value={fmtMoney(wSum)} />
         <Row label="مجموع سرمایه‌ها" value={fmtMoney(partners.reduce((s, p) => s + (p.capital ?? 0), 0))} red />

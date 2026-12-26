@@ -1,3 +1,5 @@
+import { balanceToday } from '../lib/fixedExpenses'
+import { useAccountingDay } from '../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Customer, type Supplier } from '../db'
@@ -15,13 +17,14 @@ export default function Accounts({ openCustomers, openPurchases, openExpenses }:
 }) {
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
+  const today = useAccountingDay()
   const accounts = useLiveQuery(async () => {
     const [customers, suppliers] = await Promise.all([db.customers.filter(p => !p.deleted).toArray(), db.suppliers.filter(p => !p.deleted && p.kind !== 'partner').toArray()])
     return [
       ...customers.map(person => ({ key: 'c:' + person.id, kind: 'customer', person, net: netOfCustomer(person.balance) })),
-      ...suppliers.map(person => ({ key: 's:' + person.id, kind: person.kind || 'supplier', person, net: netOfCreditor(person.balance) }))
+      ...suppliers.map(person => ({ key: 's:' + person.id, kind: person.kind || 'supplier', person, net: netOfCreditor(balanceToday(person, today)) }))
     ]
-  }, [])
+  }, [today])
   const labels: Record<string, string> = { customer: 'مشتری', supplier: 'تأمین‌کننده', sarraf: 'صراف', lender: 'قرض‌دهنده', expenseCreditor: 'طلبکار مصارف' }
   const visible = accounts?.filter(a => (a.person.name + ' ' + (a.person.phone ?? '')).toLowerCase().includes(search.trim().toLowerCase()))
   const account = accounts?.find(a => a.key === selected)

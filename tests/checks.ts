@@ -98,7 +98,8 @@ import { calculateShipping } from '../src/lib/shipping'
 import * as shippingOps from '../src/lib/ops'
 import { buildCashLedger, buildCustomerLedger, buildLenderLedger, summarizeLenderAccount, pageTotals } from '../src/lib/ledger'
 import { SIDE_LABEL, SIDE_TONE, afterThis, changeWord, headline, netOfCreditor, netOfCustomer, sideOf, standing, totals, withAfter } from '../src/lib/accountWords'
-import { fmtMoney } from '../src/lib/format'
+import { fmtMoney, addCalendarDays } from '../src/lib/format'
+import { accrued, balanceToday, createContract, dailyCharges, expensesForPeriod, payableLimit, voidContract } from '../src/lib/fixedExpenses'
 import { runIntegrityCheck, fixMismatch, computeCustomerBalances } from '../src/lib/integrity'
 import { retailVsWholesale, byModel, byCustomer, byMonth, changePct } from '../src/lib/analytics'
 import { bestMatches } from '../src/lib/search'
@@ -4082,6 +4083,75 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       eq('قرض کم شد', (await db.suppliers.get(lenderId))!.balance, 150000)
       eq('بعد از پرداخت هم مفاد صفر است', (await settlement()).yearProfit, 0)
       is('مالک همچنان تنها شریک است', (await db.suppliers.get(meId))!.kind, 'partner')
+    }
+  },
+  {
+    name: 'کرایهٔ ثابت — چند دکان و مالک، پیش‌پرداخت و کفش، سهم از روز ورود شریک',
+    run: async () => {
+      const today = startOfDay()
+      const start = addCalendarDays(today, -2)
+      const end = addCalendarDays(start, 364)
+      await seedCash(400_000)
+      const variantId = await makeVariant({ purchasePrice: 300 })
+      await setOpeningStock(variantId, 3)
+      await db.settings.put({ key: 'partnershipStart', value: start })
+      await db.suppliers.add({ name: 'مالک تجارت', kind: 'partner', balance: 0, share: 100 })
+      const partnerId = await addPartner({ name: 'شریک', share: 40, capital: 1000, bringsCash: true, profitShareStart: addCalendarDays(today, -1) })
+      const partners = await listPartners()
+      const before = await netWorth()
+      const input = { place: 'دکان ۱', payee: 'احمد', category: 'کرایهٔ دکان', start, end, total: 365000 }
+      const a = await createContract(input)
+      await throws('قرارداد تکراری', () => createContract(input))
+      const b = await createContract({ ...input, place: 'دکان ۲', payee: 'کریم', total: 36500 })
+      const third = await createContract({ ...input, place: 'دکان ۳' })
+      await voidContract(third)
+      const account = async (id: number) => (await db.suppliers.get(id))!
+      eq('قرض سه روز هر دو دکان', (await netWorth()).payables, 3300)
+      eq('پیش از شروع', accrued((await account(a)).fixedContract!, start - 1), 0)
+      eq('کرایه کامل سال', accrued((await account(a)).fixedContract!, end), 365000)
+      eq('کرایه روز اول تا ختم روز', (await expensesForPeriod(start, addCalendarDays(start, 1))).reduce((n,e) => n + e.amount, 0), 1100)
+      const payment = await payExpenseCreditorCash(a, 5000)
+      await throws('ابطال با پرداخت ممنوع', () => voidContract(a))
+      eq('پیشکی نزد احمد', (await netWorth()).supplierCredits, 2000)
+      eq('به کریم بدهکاریم', (await netWorth()).payables, 300)
+      eq('پول یک بار از صندوق رفت', (await netWorth()).cash, before.cash - 5000)
+      eq('دارایی فقط به اندازهٔ مصرف روزهای گذشته کم شد', (await netWorth()).assets, before.assets - 3300)
+      const line = { variantId, productName: 'کفش', size: '42', color: 'سیاه', qty: 1, unitPrice: 500 }
+      const goods = await payExpenseCreditorGoods(b, [line])
+      eq('باقی قرارداد کریم', payableLimit(await account(b)), 36000)
+      eq('پیشکی با کفش', balanceToday(await account(b)), -200)
+      eq('قرارداد احمد دست نخورد', payableLimit(await account(a)), 360000)
+      eq('گدام', await stockOf(variantId), 2)
+      eq('کفش بدون پرداخت نقدی', (await netWorth()).cash, before.cash - 5000)
+      eq('دوصد مفاد کفش', (await netWorth()).assets, before.assets - 3100)
+      const mate = (await partnerTradingSummaries(partners)).find(r => r.partner.id === partnerId)!
+      eq('تعداد روز شریک', mate.days, 2)
+      eq('سهم شریک ۴۰ فیصد از دو روز', mate.rentShare, 880)
+      eq('کرایه دوبار کسر نشد', mate.share!, -800)
+      const shares = await partnershipProfitShares(partners, -3100, start)
+      eq('سهم سال با مفاد کفش', shares[partners.findIndex(p => p.id === partnerId)], -800)
+      await throws('قسط بیش از باقی قرارداد', () => payExpenseCreditorCash(a, 360001))
+      await throws('گدام ناکافی', () => payExpenseCreditorGoods(b, [line, { ...line, qty: 2 }]))
+      eq('برگشت تراکنش ناموفق', await stockOf(variantId), 2)
+      eq('کنترل حساب‌ها', (await runIntegrityCheck()).mismatches.length, 0)
+      await deletePayment(goods.paymentId)
+      await deletePayment(payment)
+      eq('برگشت کفش', await stockOf(variantId), 3)
+      eq('برگشت قرض', (await netWorth()).payables, 3300)
+      eq('برگشت پول', (await netWorth()).cash, before.cash)
+      eq('کنترل بعد از برگشت', (await runIntegrityCheck()).mismatches.length, 0)
+      const other = await createContract({ ...input, category: 'معاش', total: 1000, end: today })
+      const daily = dailyCharges(await account(other), start, addCalendarDays(today, 1))
+      eq('جمع سه روز بدون اتلاف کسر', daily.reduce((n,e) => n + e.amount, 0), 1000)
+      eq('اسناد روزانه دوباره نوشته نشد', await db.expenses.count(), 0)
+      const coOwner = await createContract({ ...input, payee: 'رحیم', total: 73000 })
+      await payExpenseCreditorCash(coOwner, 73000)
+      eq('پیش‌پرداخت سهم صاحب دوم همان دکان', balanceToday(await account(coOwner)), -72400)
+      eq('پرداخت به صاحب دوم به حساب اول نرفت', balanceToday(await account(a)), 3000)
+      await setPartnerShare(partnerId, 20, today)
+      const revised = (await partnerTradingSummaries(await listPartners())).find(r => r.partner.id === partnerId)!
+      eq('کرایه با فیصدی هر دوره', revised.rentShare, 780)
+      eq('کنترل پیش‌پرداخت', (await runIntegrityCheck()).mismatches.length, 0)
     }
   },
   {

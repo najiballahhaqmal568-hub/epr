@@ -27,7 +27,7 @@ export function NewExpenseModal({ onClose, preset }: { onClose: () => void; pres
   const categories = useLiveQuery(() => db.expenseCategories.orderBy('name').filter((c) => !c.deleted).toArray(), [])
   const partners = useLiveQuery(() => db.suppliers.filter((x) => !x.deleted && x.kind === 'partner').toArray(), [])
   const submit = useSubmitOnce()
-  const creditors = useLiveQuery(() => db.suppliers.filter((x) => !x.deleted && x.kind === 'expenseCreditor').toArray(), [])
+  const creditors = useLiveQuery(() => db.suppliers.filter((x) => !x.deleted && x.kind === 'expenseCreditor' && !x.fixedContract).toArray(), [])
 
   const type = mode === 'partner' ? 'withdrawal' : mode
   const modeLabels: Record<ExpenseMode, string> = { ...TYPE_LABELS, partner: 'شریک' }

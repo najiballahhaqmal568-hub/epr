@@ -15,7 +15,7 @@ import { TYPE_LABELS } from './labels'
 /** اصلاح امن مصرف — مبلغ، تقسیم نقد/قرض، طلبکار، تاریخ و یادداشت با رد حساب و دلیل. */
 export function CorrectExpenseModal({ expense, onClose }: { expense: Expense; onClose: () => void }) {
   const creditors = useLiveQuery(
-    () => db.suppliers.filter((s) => !s.deleted && s.kind === 'expenseCreditor').toArray(),
+    () => db.suppliers.filter((s) => !s.deleted && s.kind === 'expenseCreditor' && !s.fixedContract).toArray(),
     []
   )
   const oldCash = expenseCashPaid(expense)

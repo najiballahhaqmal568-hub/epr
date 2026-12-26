@@ -1,3 +1,4 @@
+import { balanceToday } from './fixedExpenses'
 /**
  * «این عدد از کجا آمد؟» — هر عدد خانه به همان سطرهایی باز می‌شود که از آن‌ها ساخته شده.
  * قاعده‌ها عیناً همان lib/networth.ts است (سندهای حذف‌شده بیرون، شریک قرض نیست،
@@ -50,8 +51,8 @@ export function explainStock(products: Product[], variants: Variant[]): Explanat
 
 /** قرض ما: تأمین‌کنندگان و صراف‌ها. قرض از اشخاص (قرض‌دهنده) جدا برگردانده می‌شود. */
 export function explainPayables(suppliers: Supplier[]): Explanation & { loans: Explanation } {
-  const owed = live(suppliers).filter((s) => s.kind !== 'partner' && s.balance > 0)
-  const row = (s: Supplier) => ({ key: `s${s.id}`, label: s.name, amount: s.balance, note: s.kind === 'sarraf' ? 'صراف' : undefined })
+  const owed = live(suppliers).filter((s) => s.kind !== 'partner' && balanceToday(s) > 0)
+  const row = (s: Supplier) => ({ key: `s${s.id}`, label: s.name, amount: balanceToday(s), note: s.kind === 'sarraf' ? 'صراف' : undefined })
   const rows = owed.filter((s) => s.kind !== 'lender').map(row).sort(byAmount)
   const loanRows = owed.filter((s) => s.kind === 'lender').map(row).sort(byAmount)
   return {

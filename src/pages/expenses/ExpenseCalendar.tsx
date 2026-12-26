@@ -1,6 +1,8 @@
+import { expensesForPeriod } from '../../lib/fixedExpenses'
+import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Expense } from '../../db'
+import { db } from '../../db'
 import {
   addCalendarDays,
   fmtDateShort,
@@ -39,12 +41,12 @@ export function ExpenseCalendar({ onAddForDay, onOpenExpense }: { onAddForDay: (
   const monthStart = monthWindow.days[0]
   const monthEnd = monthWindow.days[monthWindow.days.length - 1]
   const monthAfter = addCalendarDays(monthEnd, 1)
-  const today = startOfDay(Date.now())
+  const today = useAccountingDay()
   const monthLabel = monthWindow.label
 
   const rows = useLiveQuery(
-    () => db.expenses.where('date').between(monthStart, monthAfter, true, false).toArray(),
-    [monthStart, monthEnd]
+    () => expensesForPeriod(monthStart, monthAfter),
+    [monthStart, monthEnd, today]
   )
   const required = useLiveQuery(
     () =>
@@ -171,21 +173,21 @@ export function ExpenseCalendar({ onAddForDay, onOpenExpense }: { onAddForDay: (
           {dayExpenses
             .filter((e) => !e.shopClosed)
             .sort((a, b) => a.date - b.date)
-            .map((e: Expense) => (
-              <div key={e.id} className="mb-1 flex items-center justify-between rounded-xl bg-slate-50 p-2 text-sm">
+            .map((e) => (
+              <div key={e.id ?? 'contract-' + e.contractId} className="mb-1 flex items-center justify-between rounded-xl bg-slate-50 p-2 text-sm">
                 <div className="min-w-0">
                   <p className="font-bold text-slate-800">{e.type === 'withdrawal' ? 'برداشت مالک' : e.categoryName}</p>
                   <p className="text-xs text-slate-500">
-                    {(e.creditAmount ?? 0) > 0 ? `نقد ${fmtMoney(e.cashPaid ?? 0)} · قرض ${fmtMoney(e.creditAmount ?? 0)}` : 'نقدی'}
+                    {e.contractId ? 'مصرف ثابت' : (e.creditAmount ?? 0) > 0 ? `نقد ${fmtMoney(e.cashPaid ?? 0)} · قرض ${fmtMoney(e.creditAmount ?? 0)}` : 'نقدی'}
                     {e.note ? ` · ${e.note}` : ''}
                   </p>
                 </div>
                 <div className="shrink-0 text-left">
                   <p className="font-bold text-red-600">{fmtMoney(e.amount)}</p>
-                  <button className="min-h-11 px-2 font-bold text-teal-700" aria-label={`جزئیات ${e.categoryName}`} onClick={() => {
+                  {!e.contractId && <button className="min-h-11 px-2 font-bold text-teal-700" aria-label={`جزئیات ${e.categoryName}`} onClick={() => {
                     setOpenDay(null)
                     onOpenExpense(e.id!)
-                  }}>جزئیات</button>
+                  }}>جزئیات</button>}
                 </div>
               </div>
             ))}
