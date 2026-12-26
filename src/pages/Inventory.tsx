@@ -261,6 +261,9 @@ export default function Inventory({
           const totalStock = vs.reduce((s, v) => s + v.stockQty, 0)
           // ارزش این جنس به قیمت تمام‌شده — همان تعریفی که «ارزش جنس گدام» در راپورها دارد
           const value = valueOf(vs)
+          const prices = vs.filter((v) => v.stockQty > 0 && v.purchasePrice > 0).map((v) => v.purchasePrice)
+          const minPrice = Math.min(...prices)
+          const maxPrice = Math.max(...prices)
           const reorder = productReorderInfo(p, vs)
           const low = reorder.needsReorder
           return (
@@ -288,8 +291,14 @@ export default function Inventory({
                 </div>
                 <div className="inventory-product-total">
                   <p>{fmtNum(totalStock)} جوړه</p>
+                  {prices.length > 0 && (
+                    <p className="text-xs font-bold text-teal-700">
+                      خرید فی جوره: <span className="inventory-money">{fmtMoney(minPrice)}</span>
+                      {maxPrice > minPrice && <> تا <span className="inventory-money">{fmtMoney(maxPrice)}</span></>}
+                    </p>
+                  )}
                   {vs.some((v) => v.stockQty > 0 && v.purchasePrice <= 0) ? (
-                    <p className="text-xs font-bold text-red-600">⚠️ قیمت خرید ندارد</p>
+                    <p className="text-xs font-bold text-red-600">⚠️ {prices.length ? 'قیمت بعضی سایزها ثبت نشده' : 'قیمت خرید ندارد'}</p>
                   ) : (
                     value > 0 && <p className="text-xs font-bold text-slate-600">ارزش: <span className="inventory-money">{fmtMoney(value)}</span></p>
                   )}
@@ -334,6 +343,9 @@ export default function Inventory({
                       >
                         {v.size} {v.color}: {fmtNum(v.stockQty)}
                         {v.stockQty <= 0 ? ' · تمام' : ''}
+                        <span className="block font-bold">
+                          {v.purchasePrice > 0 ? `خرید فی جوره: ${fmtMoney(v.purchasePrice)}` : 'قیمت خرید ثبت نشده'}
+                        </span>
                       </button>
                     ))}
                   </div>
