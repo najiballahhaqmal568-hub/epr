@@ -42,6 +42,7 @@ import {
   addSupplierReturn,
   addExchange,
   addExpense,
+  recordPriorContractPayment,
   payExpenseCreditorCash,
   payExpenseCreditorGoods,
   payExpenseWithGoods,
@@ -125,7 +126,7 @@ import { saleDraftTotal } from '../src/lib/saleDrafts'
 import { kindFigures, per100, salesBuckets, waterfall } from '../src/lib/reportFigures'
 import { ErrorBoundary } from '../src/components/ErrorBoundary'
 import { rebuildCosts } from '../src/lib/costing'
-import { addPartner, startYear, settleYear, listPartners, totalCapital, remainingCapital, setPartnerCapital, setPartnerShare, setYearStart } from '../src/lib/partnership'
+import { contractCapitalAdjustment, addPartner, startYear, settleYear, listPartners, totalCapital, remainingCapital, setPartnerCapital, setPartnerShare, setYearStart } from '../src/lib/partnership'
 import { partnerTradingSummaries, partnershipProfitShares, previewPartnershipProfit } from '../src/lib/partnershipProfit'
 import { getServerConfig, isPasswordRecoveryUrl, passwordRecoveryRedirectUrl } from '../src/lib/supa'
 import { dailyExpenseItems, dailyReminderItems, setShopClosed } from '../src/lib/dailyExpenses'
@@ -4083,6 +4084,59 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       eq('قرض کم شد', (await db.suppliers.get(lenderId))!.balance, 150000)
       eq('بعد از پرداخت هم مفاد صفر است', (await settlement()).yearProfit, 0)
       is('مالک همچنان تنها شریک است', (await db.suppliers.get(meId))!.kind, 'partner')
+    }
+  },
+  {
+    name: 'کرایهٔ پرداخت‌شده پیش از اپ — بدون کسر صندوق یا مفاد ساختگی، برگشت با رد حساب',
+    run: async () => {
+      const today = startOfDay()
+      const yesterday = addCalendarDays(today, -1)
+      const input = { place: 'دکان ۵', payee: 'داوود', category: 'کرایهٔ دکان',
+        start: yesterday, end: addCalendarDays(today, 8), total: 10000 }
+      const id = await createContract(input)
+      const other = await createContract({ ...input, payee: 'احمد' })
+      const regular = await db.suppliers.add({ name: 'کارگر', kind: 'expenseCreditor', balance: 0 })
+      const account = async () => (await db.suppliers.get(id))!
+      const profit = async () => (await netWorth()).assets - await totalCapital() - await contractCapitalAdjustment()
+      const first = await recordPriorContractPayment(id, 3000, yesterday, 'رسید ۴')
+      const doc = (await db.payments.get(first))!
+      is('تاریخ واقعی', doc.date, yesterday)
+      is('یادداشت', doc.note, 'رسید ۴')
+      is('سند افتتاحیه', doc.via, 'opening')
+      eq('بدون برداشت', doc.cashDelta!, 0)
+      eq('قسط قبلی حتی با صندوق خالی', await db.cashMovements.count(), 0)
+      eq('باقی قرارداد', payableLimit(await account()), 7000)
+      eq('پیشکی', balanceToday(await account()), -1000)
+      eq('صاحب دیگر جدا ماند', payableLimit((await db.suppliers.get(other))!), 10000)
+      eq('مصرف همان دو روز', (await expensesForPeriod(yesterday, today + 86400000)).reduce((n,e) => n + e.amount, 0), 4000)
+      await throws('گذشته با تاریخ آینده', () => recordPriorContractPayment(id, 1, addCalendarDays(today, 1)))
+      await throws('مبلغ غیرصحیح', () => recordPriorContractPayment(id, 1.5, yesterday))
+      await throws('بیش از قرارداد', () => recordPriorContractPayment(id, 7001, null))
+      await throws('حساب عادی', () => recordPriorContractPayment(regular!, 1, yesterday))
+      await throws('قرارداد دارای پرداخت', () => voidContract(id))
+      await seedCash(5000)
+      await startYear('مالک')
+      eq('پرداخت در سرمایهٔ اول سال است', await contractCapitalAdjustment(), 0)
+      eq('مفاد روز اول صفر', await profit(), 0)
+      const second = await recordPriorContractPayment(id, 4000, null)
+      is('تاریخ نامعلوم جدا است', (await db.payments.get(second))!.openingDateUnknown, true)
+      eq('پرداخت فراموش‌شده مفاد نشد', await profit(), 0)
+      eq('مفاد به شریک نمی‌رسد', await remainingCapital(), 0)
+      await payExpenseCreditorCash(id, 3000)
+      eq('فقط پرداخت عادی صندوق را تغییر داد', await cashBalance(), 2000)
+      eq('تصفیه', payableLimit(await account()), 0)
+      eq('پرداخت عادی مفاد را تغییر نداد', await profit(), 0)
+      const movements = await db.cashMovements.count()
+      await deletePayment(second)
+      eq('برگشت حساب', payableLimit(await account()), 4000)
+      eq('برگشت تعدیل', await contractCapitalAdjustment(), 0)
+      await deletePayment(first)
+      eq('برگشت پرداختِ داخل سرمایه', await profit(), 0)
+      is('رد سند', (await db.payments.get(first))!.deleted, true)
+      eq('حذف هم حرکت صندوق نساخت', await db.cashMovements.count(), movements)
+      eq('سند فروش نساخت', await db.sales.count(), 0)
+      eq('مصرف تازه نساخت', await db.expenses.count(), 0)
+      eq('کنترل حساب‌ها', (await runIntegrityCheck()).mismatches.length, 0)
     }
   },
   {

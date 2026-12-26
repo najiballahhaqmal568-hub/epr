@@ -10,7 +10,7 @@ import { validateDirectBackup } from './directTradeBackup'
 import { validateCustomerGoodsReceiptBackup, validateCustomerGoodsReceiptConflictEvidence } from './customerGoodsReceiptBackup'
 import { calculateShipping, type ShippingAmounts } from './shipping'
 import { checkPurchaseReturn, checkReturn, priorReturnsOf, priorSupplierReturnsOf } from './returns'
-import { fmtMoney } from './format'
+import { fmtMoney, startOfDay } from './format'
 import { checkPartnerName, checkShareRoom, effectiveShareDate, participatesOn, shareAt } from './shareSchedule'
 import { afn, boxOf, postCashMovement as movement, SHOP_BOX } from './financialPosting'
 import { db, makeSku, newUuid, SYNC_TABLES, landingUnpaidOf, landingSarrafOwed, saleCashPaid, saleCreditAmount, DEFAULT_EXPENSE_CATEGORIES, type Customer, type Variant, type Sale, type SaleLine, type HistoricalGoodsLine, type Purchase, type PurchaseLine, type Payment, type Expense, type Adjustment, type ReturnDoc, type CashMovement, type Supplier, type LenderAction } from '../db'
@@ -995,7 +995,7 @@ async function supplierPaymentReplacement(
   input: SupplierPaymentCorrectionInput
 ): Promise<Payment> {
   assertOrdinaryPayment(current)
-  if (current.partyType !== 'supplier' || current.amount <= 0 || current.lenderAction || current.groupUuid) {
+  if (current.partyType !== 'supplier' || current.amount <= 0 || current.expenseCreditorSettlement === 'opening' || current.lenderAction || current.groupUuid) {
     throw new Error('این نوع سند از اینجا قابل اصلاح نیست')
   }
   const supplier = await db.suppliers.get(current.partyId)
@@ -2356,6 +2356,31 @@ export async function addExpense(expense: Expense, partnerName?: string | null):
         note: expense.categoryName
       })
     }
+    return id
+  })
+}
+
+/** پول پیش از استفاده از اپ پرداخت شده و در شمارش فعلی صندوق موجود نیست. */
+export async function recordPriorContractPayment(
+  creditorId: number, amount: number, paidOn: number | null, note?: string
+): Promise<number> {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('مبلغ پرداخت قبلی را به افغانی کامل بنویسید')
+  const now = Date.now()
+  const date = paidOn === null ? now : startOfDay(paidOn)
+  if (!Number.isFinite(date) || date <= 0 || date > now) throw new Error('تاریخ پرداخت قبلی باید تا امروز باشد')
+  return db.transaction('rw', db.payments, db.suppliers, async () => {
+    const creditor = await db.suppliers.get(creditorId)
+    if (!creditor?.fixedContract || creditor.deleted || creditor.kind !== 'expenseCreditor')
+      throw new Error('قرارداد یافت نشد')
+    if (amount > payableLimit(creditor)) throw new Error('مبلغ پرداخت قبلی بیشتر از باقی قرارداد است')
+    const payment: Payment = {
+      date, openingDateUnknown: paidOn === null, partyType: 'supplier', partyId: creditorId,
+      partyName: creditor.name, amount, note: note?.trim() || undefined,
+      via: 'opening', expenseCreditorSettlement: 'opening', cashDelta: 0
+    }
+    const id = await db.payments.add(payment)
+    if (id === undefined) throw new Error('شمارهٔ سند پرداخت قبلی ثبت نشد')
+    await applyDocument('payments', payment, 1, { missing: 'قرارداد یافت نشد', rejectDeleted: true })
     return id
   })
 }

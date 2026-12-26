@@ -8,7 +8,7 @@ import { addPartnerWithdrawal, afn } from '../../lib/ops'
 import PartnershipDateField from '../../components/PartnershipDateField'
 import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import { netWorth } from '../../lib/networth'
-import { addPartner, setPartnerCapital, setPartnerShare, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
+import { contractCapitalAdjustment, addPartner, setPartnerCapital, setPartnerShare, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
 import { parseNum } from '../../lib/format'
 import { partnerTradingSummaries, partnershipProfitShares } from '../../lib/partnershipProfit'
 import Row from './Row'
@@ -44,7 +44,9 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
   )
   const today = useAccountingDay()
   const breakdown = useLiveQuery(() => partners?.length ? partnerTradingSummaries(partners) : [], [partners, today])
-  const nw = useLiveQuery(() => netWorth(), [today])
+  const nw = useLiveQuery(() => db.transaction('r', [db.suppliers, db.payments, db.variants, db.customers, db.purchases, db.cashMovements], async () =>
+    ({ ...await netWorth(), openingAdjustment: await contractCapitalAdjustment() })), [today])
+  const openingAdjustment = nw?.openingAdjustment ?? 0
   const yearStart = useLiveQuery(async () => Number((await db.settings.get('partnershipStart'))?.value ?? 0), [])
   const closedThrough = useLiveQuery(async () => Number((await db.settings.get('partnershipClosedThrough'))?.value ?? 0), [])
   const conversions = useLiveQuery(() => historyFor
@@ -82,7 +84,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
   const untaggedDraw = legacyDraws.filter((m) => !m.partnerName).reduce((s, m) => s - m.amount, 0)
     + expenseDraws.filter((e) => !e.partnerName).reduce((s, e) => s + (e.drawAmount ?? 0), 0)
   const wSum = (partners?.reduce((s, p) => s + wSince(p.name), 0) ?? 0) + untaggedDraw
-  const yearProfit = assets + wSum - capSum
+  const yearProfit = assets + wSum - capSum - openingAdjustment
   const shareSum = partners?.reduce((s, p) => s + (p.share ?? 0), 0) ?? 0
 
   const historyRows = historyFor
@@ -108,9 +110,9 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
 
   // سرمایهٔ باقی‌مانده = دارایی خالص منهای سرمایهٔ شرکای ثبت‌شده.
   // اگر مجموع سرمایه‌ها از دارایی بیشتر شود، مفاد روز اول به‌غلط منفی می‌شود.
-  const remainingCapital = afn(assets - capSum)
+  const remainingCapital = afn(assets - capSum - openingAdjustment)
   const suggested = Math.max(0, remainingCapital)
-  const overCapital = capSum > assets + 0.5
+  const overCapital = capSum + openingAdjustment > assets + 0.5
 
   return (
     <Card>
@@ -196,8 +198,8 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
         <div className="mb-2 rounded-xl bg-red-50 p-3 text-sm text-red-800">
           <p className="mb-1 font-bold">⚠️ مجموع سرمایه‌ها از دارایی خالص بیشتر است</p>
           <p>
-            مجموع سرمایه‌ها: <b>{fmtMoney(capSum)}</b> — ولی دارایی خالص دکان: <b>{fmtMoney(assets)}</b>. به همین سبب
-            «فایده/نقص سال» به‌غلط <b>{fmtMoney(capSum - assets)}</b> نقص نشان می‌دهد.
+            مجموع سرمایه‌ها با تعدیل پرداخت قبلی: <b>{fmtMoney(capSum + openingAdjustment)}</b> — ولی دارایی خالص دکان: <b>{fmtMoney(assets)}</b>. به همین سبب
+            «فایده/نقص سال» به‌غلط <b>{fmtMoney(capSum + openingAdjustment - assets)}</b> نقص نشان می‌دهد.
           </p>
           <p className="mt-1">
             سرمایهٔ شریک = همان پولی که داده (دست نزنید). فقط <b>سرمایهٔ خودتان (مالک)</b> را اصلاح کنید — سرمایهٔ مالک
@@ -205,7 +207,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
           </p>
           <div className="mt-2">
             {partners?.map((p) => {
-              const correct = afn(assets - (capSum - (p.capital ?? 0)))
+              const correct = afn(assets - openingAdjustment - (capSum - (p.capital ?? 0)))
               if (correct === (p.capital ?? 0)) return null
               return (
                 <button
@@ -404,6 +406,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
           customerCredits={customerCredits}
           wSince={wSince}
           wSum={wSum}
+          openingAdjustment={openingAdjustment}
           yearProfit={yearProfit}
           sharePeriodStart={sharePeriodStart}
           onClose={() => setShowSettle(false)}
@@ -426,6 +429,7 @@ function SettleModal({
   customerCredits,
   wSince,
   wSum,
+  openingAdjustment,
   yearProfit,
   sharePeriodStart,
   onClose
@@ -440,6 +444,7 @@ function SettleModal({
   customerCredits: number
   wSince: (n: string) => number
   wSum: number
+  openingAdjustment: number
   yearProfit: number
   sharePeriodStart: number
   onClose: () => void
@@ -490,6 +495,7 @@ function SettleModal({
         {customerCredits > 0 && <Row label="پیش‌پرداخت مشتریان (قرض ما)" value={fmtMoney(customerCredits)} red />}
         <Row label="برداشت‌ها و مصارف خانه/شخصی در سال" value={fmtMoney(wSum)} />
         <Row label="مجموع سرمایه‌ها" value={fmtMoney(partners.reduce((s, p) => s + (p.capital ?? 0), 0))} red />
+        {openingAdjustment !== 0 && <Row label="تعدیل سرمایه بابت پرداخت‌های پیش از اپ" value={fmtMoney(openingAdjustment)} red />}
         <Row label="فایده/نقص خالص سال" value={fmtMoney(yearProfit)} bold teal={yearProfit >= 0} red={yearProfit < 0} />
       </div>
       {partners.some(p => p.profitShareStart !== undefined) && (

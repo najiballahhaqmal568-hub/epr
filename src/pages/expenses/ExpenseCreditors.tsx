@@ -1,10 +1,12 @@
 import { accrued, balanceToday, payableLimit, voidContract } from '../../lib/fixedExpenses'
+import { ContractDateField, useContractDate } from './ContractDateField'
 import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, type Supplier } from '../../db'
 import {
   deletePayment,
+  recordPriorContractPayment,
   payExpenseCreditorCash,
   payExpenseCreditorGoods,
   type ExpenseSettlementExcessMode,
@@ -52,7 +54,7 @@ export default function ExpenseCreditors() {
   )
 }
 export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onClose: () => void }) {
-  const [mode, setMode] = useState<'none' | 'cash' | 'goods'>('none')
+  const [mode, setMode] = useState<'none' | 'cash' | 'goods' | 'prior'>('none')
   const [amount, setAmount] = useState('')
   const [variantId, setVariantId] = useState<number | ''>('')
   const [qty, setQty] = useState('1')
@@ -99,7 +101,8 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
   const contract = current.fixedContract
   const debt = payableLimit(current)
   const due = balanceToday(current, today)
-  const contractPaid = contract ? Math.min(contract.total, -current.balance) : 0
+  const contractPaid = contract ? Math.max(0, Math.min(contract.total, -current.balance)) : 0
+  const priorPaid = (payments ?? []).reduce((sum, p) => sum + (p.expenseCreditorSettlement === 'opening' ? p.amount : 0), 0)
   const goodsTotal = lines.reduce((sum, line) => sum + line.qty * line.unitPrice, 0)
   const excess = Math.max(0, goodsTotal - debt)
 
@@ -122,6 +125,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
           <p>کل قرارداد: {fmtMoney(contract.total)}</p>
           <p>مصرف تا امروز: {fmtMoney(accrued(contract, today))}</p>
           <p>پرداخت بابت قرارداد: {fmtMoney(contractPaid)}</p>
+          {priorPaid > 0 && <p>از این جمله پیش از اپ: {fmtMoney(priorPaid)}</p>}
           <p>باقی کل قرارداد: {fmtMoney(debt)}</p>
           {contract.total + current.balance < 0 && <p>طلب مازاد از شخص: {fmtMoney(-current.balance - contract.total)}</p>}
           <p className="font-bold">{due > 0 ? 'بدهی تا امروز' : 'پیش‌پرداخت مصرف‌نشده'}: {fmtMoney(Math.abs(accrued(contract, today) - contractPaid))}</p>
@@ -143,7 +147,15 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
           <button className="rounded-xl bg-amber-600 py-2 font-bold text-white" onClick={() => { setMode(mode === 'goods' ? 'none' : 'goods'); reset() }}>
             کفش دادیم
           </button>
+          {contract && <button className="col-span-2 rounded-xl border border-teal-700 py-2 font-bold text-teal-800"
+            onClick={() => { setMode(mode === 'prior' ? 'none' : 'prior'); reset() }}>
+            پرداخت قبلی (پیش از اپ)
+          </button>}
         </div>
+      )}
+
+      {mode === 'prior' && contract && !accessFlags.readOnly && debt > 0 && (
+        <PriorPaymentForm creditorId={current.id!} remaining={debt} onSaved={() => setMode('none')} />
       )}
 
       {mode === 'cash' && (
@@ -267,14 +279,23 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
           catch (e) { setError(e instanceof Error ? e.message : String(e)) }
         }}>ابطال قرارداد اشتباه</button>}
       {withAfter([...(expenses ?? []).map((e) => ({ date: e.date, label: e.categoryName, change: -(e.creditAmount ?? 0), kind: 'expense' as const, id: e.id!, note: e.note })),
-        ...(payments ?? []).map((p) => ({ date: p.date, label: p.expenseCreditorSettlement === 'goods' ? 'پرداخت با کفش' : 'پرداخت نقدی', change: p.amount, kind: 'payment' as const, id: p.id!, note: [p.note, p.groupUuid && deliveries?.get(p.groupUuid)].filter(Boolean).join(' · ') }))], netOfCreditor(current.balance))
+        ...(payments ?? []).map((p) => ({
+          date: p.date,
+          label: p.expenseCreditorSettlement === 'opening' ? 'پرداخت قبلی — پیش از اپ'
+            : p.expenseCreditorSettlement === 'goods' ? 'پرداخت با کفش' : 'پرداخت نقدی',
+          dateLabel: p.expenseCreditorSettlement === 'opening'
+            ? p.openingDateUnknown ? 'تاریخ پرداخت نامعلوم' : fmtDateShort(p.date)
+            : fmtDate(p.date),
+          change: p.amount, kind: 'payment' as const, id: p.id!,
+          note: [p.note, p.groupUuid && deliveries?.get(p.groupUuid)].filter(Boolean).join(' · ')
+        }))], netOfCreditor(current.balance))
         .reverse()
         .map((row) => (
           <div key={row.kind + '-' + row.id} className="mb-2 rounded-lg bg-slate-50 p-2 text-sm">
             <div className="flex justify-between">
               <div>
                 <p className="font-bold text-slate-700">{row.label}</p>
-                <p className="text-xs text-slate-500">{fmtDate(row.date)}</p>
+                <p className="text-xs text-slate-500">{row.kind === 'payment' ? row.dateLabel : fmtDate(row.date)}</p>
                 {row.note && <p className="text-xs text-slate-500">{row.note}</p>}
               </div>
               <div className="shrink-0 text-left">
@@ -303,4 +324,51 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
         ))}
     </Modal>
   )
+}
+
+function PriorPaymentForm({ creditorId, remaining, onSaved }: {
+  creditorId: number
+  remaining: number
+  onSaved: () => void
+}) {
+  const [amount, setAmount] = useState('')
+  const [note, setNote] = useState('')
+  const [unknown, setUnknown] = useState(false)
+  const [error, setError] = useState('')
+  const field = useContractDate('unset')
+  const today = useAccountingDay()
+  const value = parseNum(amount)
+  const paidOn = unknown ? null : field.date
+  const valid = Number.isSafeInteger(value) && value > 0 && value <= remaining &&
+    (paidOn === null || (paidOn !== undefined && paidOn <= today))
+
+  async function save() {
+    if (!valid || paidOn === undefined) return
+    try {
+      await recordPriorContractPayment(creditorId, value, paidOn, note)
+      onSaved()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  return <div className="mb-3 rounded-xl border border-teal-200 bg-teal-50 p-3">
+    <p className="mb-3 text-sm text-teal-950">فقط پولی را بنویسید که پیش از استفاده از اپ داده‌اید و هنوز در این قرارداد ثبت نشده است. از صندوق فعلی چیزی کم نمی‌شود.</p>
+    <Field label="مبلغ پرداخت قبلی (افغانی) *">
+      <input className={inputCls} inputMode="numeric" value={amount} onChange={e => setAmount(e.target.value)} />
+    </Field>
+    {!unknown && <ContractDateField label="پرداخت قبلی" field={field} />}
+    <label className="mb-3 flex min-h-11 items-center gap-2 text-sm">
+      <input type="checkbox" checked={unknown} onChange={e => setUnknown(e.target.checked)} />
+      تاریخ دقیق پرداخت را به یاد ندارم
+    </label>
+    <Field label="یادداشت یا شمارهٔ رسید">
+      <input className={inputCls} value={note} onChange={e => setNote(e.target.value)} />
+    </Field>
+    {value > remaining && <p role="alert">مبلغ از باقی قرارداد بیشتر است.</p>}
+    {paidOn != null && paidOn > today && <p role="alert">تاریخ پرداخت نمی‌تواند در آینده باشد.</p>}
+    {valid && <p className="mb-2 text-sm font-bold">باقی قرارداد پس از ثبت: {fmtMoney(remaining - value)}</p>}
+    {error && <p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
+    <PrimaryBtn disabled={!valid} onClick={save}>ثبت پرداخت قبلی بدون کسر از صندوق</PrimaryBtn>
+  </div>
 }

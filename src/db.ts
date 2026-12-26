@@ -105,6 +105,8 @@ export interface FixedContract {
 export interface Supplier extends Synced {
   /** حساب جدا برای هر قرارداد. balance فقط اثر پرداخت‌هاست، مصرف روزانه از قرارداد محاسبه می‌شود. */
   fixedContract?: FixedContract
+  /** پرداخت‌های قبلی این قرارداد که قبلاً در سرمایهٔ افتتاح سال شمرده شده‌اند. */
+  contractOpeningInCapital?: number
   id?: number
   name: string
   phone?: string
@@ -297,7 +299,9 @@ export interface Payment extends Synced {
   /** این رفت‌وآمد پیش از استفاده از اپ رخ داده و فقط حساب افتتاحیه را می‌سازد. */
   lenderOpening?: boolean
   /** پرداخت بعدیِ قرض یک مصرف، با پول یا کفش. */
-  expenseCreditorSettlement?: 'cash' | 'goods'
+  expenseCreditorSettlement?: 'cash' | 'goods' | 'opening'
+  /** در پرداخت قبلی بدون تاریخ، date فقط زمان ثبت سند است. */
+  openingDateUnknown?: boolean
   settlementExcessMode?: 'cash' | 'credit'
   /** جزئیات کفشِ سند قبلی؛ چون نباید فروش یا حرکت گدام امروز ساخته شود. */
   goodsLines?: HistoricalGoodsLine[]

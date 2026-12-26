@@ -29,6 +29,23 @@ export async function listPartners(): Promise<Supplier[]> {
   return db.suppliers.filter((x) => !x.deleted && x.kind === 'partner').toArray()
 }
 
+async function priorPaymentsByContract() {
+  const paid = new Map<number, number>()
+  await db.payments.filter(p => !p.deleted && p.partyType === 'supplier' && p.expenseCreditorSettlement === 'opening')
+    .each(p => { paid.set(p.partyId, (paid.get(p.partyId) ?? 0) + p.amount) })
+  return paid
+}
+
+// A previously omitted payment increases net assets without earning profit.
+// Once opening capital is calculated from those assets, only later changes
+// (including reversals) need a separate adjustment. Year settlement keeps it.
+export async function contractCapitalAdjustment() {
+  const [paid, contracts] = await Promise.all([
+    priorPaymentsByContract(), db.suppliers.filter(s => !!s.fixedContract).toArray()
+  ])
+  return contracts.reduce((sum, s) => sum + (s.deleted ? 0 : paid.get(s.id!) ?? 0) - (s.contractOpeningInCapital ?? 0), 0)
+}
+
 /** مجموع سرمایهٔ ثبت‌شده */
 export async function totalCapital(): Promise<number> {
   return (await listPartners()).reduce((s, p) => s + (p.capital ?? 0), 0)
@@ -39,8 +56,8 @@ export async function totalCapital(): Promise<number> {
  * سرمایهٔ مالک همیشه همین است.
  */
 export async function remainingCapital(): Promise<number> {
-  const [n, cap] = await Promise.all([netWorth(), totalCapital()])
-  return afn(n.assets - cap)
+  const [n, cap, adjustment] = await Promise.all([netWorth(), totalCapital(), contractCapitalAdjustment()])
+  return afn(n.assets - cap - adjustment)
 }
 
 export interface AddPartnerInput {
@@ -65,9 +82,12 @@ export async function addPartner(input: AddPartnerInput): Promise<number> {
   if (!Number.isFinite(capital) || capital <= 0) throw new Error('سرمایه باید بیشتر از صفر باشد')
   if (!Number.isFinite(input.share) || input.share <= 0 || input.share >= 100) throw new Error('فیصدی سهم باید بین ۱ و ۹۹ باشد')
 
-  return db.transaction('rw', [db.suppliers, db.settings, db.cashMovements, db.variants, db.customers, db.purchases], async () => {
+  return db.transaction('rw', [db.suppliers, db.settings, db.cashMovements, db.variants, db.customers, db.purchases, db.payments], async () => {
     if (!input.bringsCash) {
-      const left = await remainingCapital()
+      // The opening wizard will include historical payments in its new capital snapshot.
+      const left = input.profitShareStart === undefined
+        ? afn((await netWorth()).assets - await totalCapital())
+        : await remainingCapital()
       if (capital > left)
         throw new Error(
           `سرمایه از باقی‌ماندهٔ دارایی بیشتر است. باقی‌مانده: ${left} ؋. اگر پول نو می‌آورد، گزینهٔ نقد را بزنید.`
@@ -105,7 +125,7 @@ export async function setPartnerCapital(id: number, capital: number): Promise<vo
   if (!p || p.kind !== 'partner') throw new Error('شریک یافت نشد')
   const others = (await listPartners()).filter((x) => x.id !== id).reduce((s, x) => s + (x.capital ?? 0), 0)
   const assets = (await netWorth()).assets
-  if (amount + others > assets)
+  if (amount + others + await contractCapitalAdjustment() > assets)
     throw new Error(`مجموع سرمایه‌ها از دارایی خالص (${assets} ؋) بیشتر می‌شود`)
   await db.suppliers.update(id, { capital: amount })
 }
@@ -148,24 +168,29 @@ export async function startYear(ownerName: string): Promise<{ capital: number; s
   const name = ownerName.trim()
   if (!name) throw new Error('نام خود را بنویسید')
 
-  const [n, all] = await Promise.all([netWorth(), listPartners()])
-  const others = all.filter((p) => p.name !== name)
-  const othersCapital = others.reduce((s, p) => s + (p.capital ?? 0), 0)
-  const othersShare = others.reduce((s, p) => s + (p.share ?? 0), 0)
+  return db.transaction('rw', [db.suppliers, db.settings, db.cashMovements, db.variants, db.customers, db.purchases, db.payments], async () => {
+    const [n, all] = await Promise.all([netWorth(), listPartners()])
+    const others = all.filter((p) => p.name !== name)
+    const othersCapital = others.reduce((s, p) => s + (p.capital ?? 0), 0)
+    const othersShare = others.reduce((s, p) => s + (p.share ?? 0), 0)
 
-  const capital = afn(n.assets - othersCapital)
-  const share = 100 - othersShare
-  if (capital < 0) throw new Error('سرمایهٔ شما منفی می‌شود — اعداد گدام و قرض‌ها را دوباره ببینید')
-  if (share <= 0) throw new Error('مجموع فیصدی شرکا ۱۰۰٪ یا بیشتر شده — سهمی برای شما نمی‌ماند')
+    const capital = afn(n.assets - othersCapital)
+    const share = 100 - othersShare
+    if (capital < 0) throw new Error('سرمایهٔ شما منفی می‌شود — اعداد گدام و قرض‌ها را دوباره ببینید')
+    if (share <= 0) throw new Error('مجموع فیصدی شرکا ۱۰۰٪ یا بیشتر شده — سهمی برای شما نمی‌ماند')
 
-  await db.transaction('rw', db.suppliers, db.settings, async () => {
     const existing = all.find((p) => p.name === name)
     if (existing) await db.suppliers.update(existing.id!, { capital, share, kind: 'partner' })
     else await db.suppliers.add({ name, balance: 0, kind: 'partner', capital, share })
+    const paid = await priorPaymentsByContract()
+    const contracts = await db.suppliers.filter(s => !!s.fixedContract).toArray()
+    for (const s of contracts) {
+      const included = s.deleted ? 0 : paid.get(s.id!) ?? 0
+      if (included !== (s.contractOpeningInCapital ?? 0)) await db.suppliers.update(s.id!, { contractOpeningInCapital: included })
+    }
     await db.settings.put({ key: PARTNERSHIP_START, value: Date.now() })
+    return { capital, share }
   })
-
-  return { capital, share }
 }
 
 /**
