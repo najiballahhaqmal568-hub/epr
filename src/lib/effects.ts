@@ -76,6 +76,7 @@ export function effectsOf(table: DocTable, doc: unknown): Effect[] {
     // مصرف همان روز کامل حساب می‌شود؛ فقط بخش قرضی به حساب طلبکار می‌نشیند.
     const credit = e.creditAmount ?? 0
     if (credit > 0) out.push(owed(e.creditorId, credit))
+    if (e.contractTransfer) out.push(owed(e.contractSupplierId, -e.amount))
   } else if (table === 'adjustments') {
     const a = doc as Adjustment
     out.push(stock(a.variantId, a.qtyChange))

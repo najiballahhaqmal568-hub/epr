@@ -95,7 +95,7 @@ function ContractForm({ onClose, onSaved }: { onClose: () => void; onSaved: (s: 
     <ContractDateField label="ختم قرارداد" field={to} />
     {start && end && end < start && <p role="alert" className="mb-2 text-sm text-red-700">تاریخ ختم نمی‌تواند پیش از شروع قرارداد باشد.</p>}
     {days > 0 && total > 0 && <p className="mb-2 font-bold text-teal-800">{fmtNum(days)} روز با روز ختم · میانگین روزانه {fmtMoney(total / days)}</p>}
-    <p className="mb-3 text-sm text-slate-600">مصرف از روز شروع، حتی در روزهای تعطیل، حساب می‌شود. آن را دوباره در مصارف عادی ثبت نکنید. اگر پیش از استفاده از اپ پول داده‌اید، مبلغ کامل قرارداد را بنویسید و بعد در دفتر قرارداد «پرداخت قبلی» را بزنید.</p>
+    <p className="mb-3 text-sm text-slate-600">مصرف از روز شروع، حتی در روزهای تعطیل، حساب می‌شود. آن را دوباره در مصارف عادی ثبت نکنید. مبلغ کامل قرارداد را بنویسید. اگر پول یا کفش را در مصارف ثبت کرده‌اید، در دفتر قرارداد «انتقال از مصارف قبلی» را بزنید. برای پرداخت ثبت‌نشدهٔ پیش از اپ، «پرداخت قبلی» را بزنید.</p>
     {error && <p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
     <PrimaryBtn disabled={busy || !place.trim() || !payee.trim() || !(days > 0 && total > 0)} onClick={save}>ثبت قرارداد و باز کردن دفتر</PrimaryBtn>
   </Modal>

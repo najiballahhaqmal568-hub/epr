@@ -261,12 +261,20 @@ async function saleReversal(sale: Sale) {
   return { linkedPayment, linkedReturns, cash, box, refunds }
 }
 
+const TRANSFER_BLOCK = 'این سند به قرارداد انتقال یافته است. اول انتقال را در دفتر قرارداد برگشت بدهید.'
+
+async function guardTransferredGoods(groupUuid?: string) {
+  if (groupUuid && await db.expenses.filter(e => !e.deleted && e.contractTransfer?.groupUuid === groupUuid).first())
+    throw new Error(TRANSFER_BLOCK)
+}
+
 /** حذف فروش: برگشت گدام + برگشت قرض + خروج نقد */
 export async function deleteSale(saleId: number): Promise<void> {
-  return db.transaction('rw', [db.sales, db.payments, db.products, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns], async () => {
+  return db.transaction('rw', [db.sales, db.payments, db.products, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns, db.expenses], async () => {
     const sale = await db.sales.get(saleId)
     if (!sale || sale.deleted) return
     assertOrdinarySale(sale)
+    await guardTransferredGoods(sale.groupUuid)
     if (sale.uuid && await db.payments.filter((p) => !p.deleted && p.shipping?.saleUuid === sale.uuid).first()) {
       throw new Error('این فروش کرایهٔ بار دارد؛ ابتدا سند کرایه را بررسی کنید. مرجوعی جنس کرایه را خودکار پس نمی‌دهد.')
     }
@@ -1629,10 +1637,11 @@ export async function addPayment(payment: Payment): Promise<number> {
  * نوشته می‌شود — سند قدیم پاک نمی‌شود تا رد کار بماند.
  */
 export async function deletePayment(paymentId: number): Promise<void> {
-  return db.transaction('rw', [db.payments, db.sales, db.products, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns], async () => {
+  return db.transaction('rw', [db.payments, db.sales, db.products, db.variants, db.customers, db.suppliers, db.cashMovements, db.purchases, db.adjustments, db.returns, db.expenses], async () => {
     const p = await db.payments.get(paymentId)
     if (!p || p.deleted) return
     assertOrdinaryPayment(p)
+    await guardTransferredGoods(p.groupUuid)
     if (p.shipping) throw new Error('کرایه را از بخش کرایهٔ بار اصلاح یا لغو کنید تا صندوق و مصرف هم یکجا برگردد')
     await applyDocument('payments', p, -1)
     const linkedSale = p.groupUuid
@@ -2360,9 +2369,9 @@ export async function addExpense(expense: Expense, partnerName?: string | null):
   })
 }
 
-/** پول پیش از استفاده از اپ پرداخت شده و در شمارش فعلی صندوق موجود نیست. */
+/** پول یا کفش پیش از استفاده از اپ داده شده و در موجودی فعلی نیست. */
 export async function recordPriorContractPayment(
-  creditorId: number, amount: number, paidOn: number | null, note?: string
+  creditorId: number, amount: number, paidOn: number | null, note?: string, method: 'cash' | 'goods' = 'cash'
 ): Promise<number> {
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('مبلغ پرداخت قبلی را به افغانی کامل بنویسید')
   const now = Date.now()
@@ -2376,7 +2385,7 @@ export async function recordPriorContractPayment(
     const payment: Payment = {
       date, openingDateUnknown: paidOn === null, partyType: 'supplier', partyId: creditorId,
       partyName: creditor.name, amount, note: note?.trim() || undefined,
-      via: 'opening', expenseCreditorSettlement: 'opening', cashDelta: 0
+      via: 'opening', expenseCreditorSettlement: 'opening', openingGoods: method === 'goods', cashDelta: 0
     }
     const id = await db.payments.add(payment)
     if (id === undefined) throw new Error('شمارهٔ سند پرداخت قبلی ثبت نشد')
@@ -2557,6 +2566,7 @@ export async function deleteExpense(expenseId: number): Promise<void> {
   return db.transaction('rw', db.expenses, db.cashMovements, db.suppliers, async () => {
     const e = await db.expenses.get(expenseId)
     if (!e || e.deleted) return
+    if (e.contractTransfer) throw new Error(TRANSFER_BLOCK)
     if (e.shippingPaymentUuid) throw new Error('این مصرف سهم دکان از کرایه است؛ سند کرایه را از بخش فروش اصلاح یا لغو کنید')
     const cashPaid = expenseCashPaid(e)
     const creditAmount = expenseCreditAmount(e)
@@ -2603,6 +2613,7 @@ export interface ExpenseCorrectionPreview {
 
 /** Legacy private expenses derive ownership from cash movements; don't guess it. */
 export function expenseCorrectionBlockedReason(expense: Expense): string | null {
+  if (expense.contractTransfer) return TRANSFER_BLOCK
   if (expense.shippingPaymentUuid) return 'این مصرف به کرایهٔ بار وصل است؛ اصلاح را از سند کرایه در فروش انجام دهید'
   if (expense.deleted || expense.shopClosed || !Number.isFinite(expense.amount) || expense.amount <= 0 || !['business', 'home', 'personal'].includes(expense.type)) {
     return 'این نوع مصرف از اینجا قابل اصلاح نیست'
@@ -2825,11 +2836,12 @@ function validateReturn(ret: ReturnDoc, kind: ReturnDoc['kind']) {
  */
 export async function addCustomerReturn(ret: ReturnDoc, opts: { exchange?: boolean } = {}): Promise<number> {
   validateReturn(ret, 'customer')
-  return db.transaction('rw', [db.returns, db.sales, db.variants, db.customers, db.adjustments, db.cashMovements], async () => {
+  return db.transaction('rw', [db.returns, db.sales, db.variants, db.customers, db.adjustments, db.cashMovements, db.expenses], async () => {
     if (ret.refId !== undefined) {
       const sale = await db.sales.get(ret.refId)
       if (!sale) throw new Error('فاکتور اصلی مرجوعی یافت نشد')
       assertOrdinarySale(sale)
+      await guardTransferredGoods(sale.groupUuid)
       if (ret.settlement === 'reduceDebt' && sale.customerId !== ret.partyId)
         throw new Error('مشتری مرجوعی با مشتری فاکتور یکی نیست')
       if (sale.deleted) throw new Error('این فروش حذف شده است؛ مرجوعی از آن ثبت نمی‌شود')
@@ -3021,7 +3033,7 @@ export async function cancelSupplierReturn(retId: number, reason: string): Promi
  * پس اثر خالص صندوق فقط تفاوت قیمت است و هر دو سند جداگانه همگام می‌شوند.
  */
 export async function addExchange(ret: ReturnDoc, sale: Sale): Promise<void> {
-  return db.transaction('rw', [db.returns, db.sales, db.variants, db.customers, db.adjustments, db.cashMovements], async () => {
+  return db.transaction('rw', [db.returns, db.sales, db.variants, db.customers, db.adjustments, db.cashMovements, db.expenses], async () => {
     // اول فروش (پول وارد صندوق)، بعد مرجوعی — تا در تبادله صندوق به اشتباه «کم» حساب نشود
     await addSale(sale)
     await addCustomerReturn(ret, { exchange: true })

@@ -33,6 +33,9 @@ async function priorPaymentsByContract() {
   const paid = new Map<number, number>()
   await db.payments.filter(p => !p.deleted && p.partyType === 'supplier' && p.expenseCreditorSettlement === 'opening')
     .each(p => { paid.set(p.partyId, (paid.get(p.partyId) ?? 0) + p.amount) })
+  // Expenses paid before the opening snapshot already reduced its cash/stock.
+  await db.expenses.filter(e => !e.deleted && !!e.contractTransfer?.beforeOpening && !!e.contractSupplierId)
+    .each(e => { paid.set(e.contractSupplierId!, (paid.get(e.contractSupplierId!) ?? 0) + e.amount) })
   return paid
 }
 
@@ -82,7 +85,7 @@ export async function addPartner(input: AddPartnerInput): Promise<number> {
   if (!Number.isFinite(capital) || capital <= 0) throw new Error('سرمایه باید بیشتر از صفر باشد')
   if (!Number.isFinite(input.share) || input.share <= 0 || input.share >= 100) throw new Error('فیصدی سهم باید بین ۱ و ۹۹ باشد')
 
-  return db.transaction('rw', [db.suppliers, db.settings, db.cashMovements, db.variants, db.customers, db.purchases, db.payments], async () => {
+  return db.transaction('rw', [db.suppliers, db.settings, db.cashMovements, db.variants, db.customers, db.purchases, db.payments, db.expenses], async () => {
     if (!input.bringsCash) {
       // The opening wizard will include historical payments in its new capital snapshot.
       const left = input.profitShareStart === undefined
@@ -168,7 +171,7 @@ export async function startYear(ownerName: string): Promise<{ capital: number; s
   const name = ownerName.trim()
   if (!name) throw new Error('نام خود را بنویسید')
 
-  return db.transaction('rw', [db.suppliers, db.settings, db.cashMovements, db.variants, db.customers, db.purchases, db.payments], async () => {
+  return db.transaction('rw', [db.suppliers, db.settings, db.cashMovements, db.variants, db.customers, db.purchases, db.payments, db.expenses], async () => {
     const [n, all] = await Promise.all([netWorth(), listPartners()])
     const others = all.filter((p) => p.name !== name)
     const othersCapital = others.reduce((s, p) => s + (p.capital ?? 0), 0)

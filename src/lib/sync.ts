@@ -139,6 +139,12 @@ export async function encodeRefs(table: SyncTable, rec: Record<string, unknown>)
   if (table === 'expenses') {
     await enc('categoryId', 'expenseCategories', 'categoryUuid')
     await enc('creditorId', 'suppliers', 'creditorUuid')
+    const transfer = rec.contractTransfer as { contractUuid?: string } | undefined
+    if (transfer) {
+      const account = await db.suppliers.get(Number(rec.contractSupplierId))
+      if (!account?.fixedContract || !account.uuid || account.uuid !== transfer.contractUuid) throw notArrived('suppliers')
+    }
+    delete out.contractSupplierId
   }
   if (table === 'adjustments') {
     await enc('variantId', 'variants', 'variantUuid')
@@ -269,6 +275,14 @@ export async function decodeRefs(table: SyncTable, rec: Record<string, unknown>,
   if (table === 'expenses') {
     await dec('categoryUuid', 'expenseCategories', 'categoryId')
     await dec('creditorUuid', 'suppliers', 'creditorId')
+    delete out.contractSupplierId
+    const transfer = rec.contractTransfer as { contractUuid?: string } | undefined
+    if (transfer) {
+      if (!transfer.contractUuid) throw notArrived('suppliers')
+      const account = await db.suppliers.where('uuid').equals(transfer.contractUuid).first()
+      if (!account?.fixedContract) throw notArrived('suppliers')
+      out.contractSupplierId = account.id
+    }
   }
   if (table === 'adjustments') {
     await dec('variantUuid', 'variants', 'variantId')
@@ -541,7 +555,7 @@ async function pushUnsentRows(shopId: string, deviceId: string, generation: numb
   return sent
 }
 
-const ID_FIELDS = ['productId', 'customerId', 'lenderId', 'expenseCreditorId', 'supplierId', 'sarrafId', 'landingSarrafId', 'categoryId', 'creditorId', 'variantId', 'partyId', 'refId'] as const
+const ID_FIELDS = ['productId', 'customerId', 'lenderId', 'expenseCreditorId', 'supplierId', 'sarrafId', 'landingSarrafId', 'categoryId', 'creditorId', 'contractSupplierId', 'variantId', 'partyId', 'refId'] as const
 
 function pointers(rec: Record<string, unknown>): string {
   const lines = (field: string) => Array.isArray(rec[field]) ? (rec[field] as Array<Record<string, unknown>>).map((l) => l.variantId) : null
@@ -564,7 +578,7 @@ async function repairMisplacedRefs(generation: number): Promise<number> {
     for (const field of ['lines', 'goodsLines']) if (Array.isArray(rec[field])) for (const l of rec[field] as Array<Record<string, unknown>>) add('variant', l.variantId)
     if (table === 'sales') { add('customer', rec.customerId); add('supplier', rec.lenderId); add('supplier', rec.expenseCreditorId) }
     if (table === 'purchases') { add('supplier', rec.supplierId); add('supplier', rec.sarrafId); add('supplier', rec.landingSarrafId) }
-    if (table === 'expenses') add('supplier', rec.creditorId)
+    if (table === 'expenses') { add('supplier', rec.creditorId); add('supplier', rec.contractSupplierId) }
     if (table === 'payments' || table === 'returns') add(((rec.partyType ?? rec.kind) === 'customer') ? 'customer' : 'supplier', rec.partyId)
     if (table === 'payments') { add('supplier', rec.sarrafId); add('supplier', rec.lenderId) }
   }

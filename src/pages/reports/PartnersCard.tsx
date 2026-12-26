@@ -44,7 +44,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
   )
   const today = useAccountingDay()
   const breakdown = useLiveQuery(() => partners?.length ? partnerTradingSummaries(partners) : [], [partners, today])
-  const nw = useLiveQuery(() => db.transaction('r', [db.suppliers, db.payments, db.variants, db.customers, db.purchases, db.cashMovements], async () =>
+  const nw = useLiveQuery(() => db.transaction('r', [db.suppliers, db.payments, db.expenses, db.variants, db.customers, db.purchases, db.cashMovements], async () =>
     ({ ...await netWorth(), openingAdjustment: await contractCapitalAdjustment() })), [today])
   const openingAdjustment = nw?.openingAdjustment ?? 0
   const yearStart = useLiveQuery(async () => Number((await db.settings.get('partnershipStart'))?.value ?? 0), [])

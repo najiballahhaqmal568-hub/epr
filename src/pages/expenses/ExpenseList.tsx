@@ -52,7 +52,7 @@ export function ExpenseList({
     // Keep the whole month for the totals and bound older history on mobile.
     const month = await expensesForPeriod(monthStart, Number.MAX_SAFE_INTEGER)
     const older = await db.expenses.where('date').below(monthStart).reverse()
-      .filter(e => !e.deleted && !e.shopClosed).limit(300).toArray()
+      .filter(e => !e.contractTransfer && !e.deleted && !e.shopClosed).limit(300).toArray()
     return month.concat(older).filter(e => !e.shopClosed && !(e.shippingPaymentUuid && e.amount === 0))
   }, [monthStart, dayStart])
   // برداشت‌های شریک به شکل حرکت صندوق ثبت می‌شوند — این‌ها را هم در لیست مصارف نشان بده

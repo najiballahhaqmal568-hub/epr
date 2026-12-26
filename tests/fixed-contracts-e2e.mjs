@@ -86,8 +86,42 @@ try {
     const { netWorth } = await import('/src/lib/networth.ts')
     return [(await netWorth()).cash, (await db.variants.toArray())[0].stockQty, await db.payments.count()]
   }), [3000, 1, 4])
+  await button(/پرداخت قبلی .*پیش از اپ/).click()
+  await page.getByLabel('پیش از اپ چه دادید؟').selectOption('goods')
+  await page.getByLabel(/مجموع قیمت توافقی کفش‌ها/).fill('1000')
+  await page.getByLabel(/تاریخ دقیق پرداخت را به یاد ندارم/).check()
+  await button(/ثبت کفش قبلی بدون کسر/).click()
+  await page.getByText('کفش دادیم — پیش از اپ').waitFor()
+  await page.getByText(/باقی کل قرارداد: ۳۴۶٬۵۰۰/).waitFor()
+  await page.evaluate(async () => {
+    const { db } = await import('/src/db.ts')
+    const { addExpense, payExpenseWithGoods } = await import('/src/lib/ops.ts')
+    await addExpense({ date: Date.now(), type: 'business', categoryName: 'کرایه', amount: 250 })
+    await payExpenseWithGoods({ categoryName: 'کرایه', personName: 'حامد', lines: [{
+      variantId: (await db.variants.toArray())[0].id, productName: 'آفتاب', size: '42', color: 'آبی', qty: 1, unitPrice: 500
+    }] })
+  })
+  const snapshot = () => page.evaluate(async () => {
+    const { db } = await import('/src/db.ts')
+    const { netWorth } = await import('/src/lib/networth.ts')
+    return [(await netWorth()).cash, (await db.variants.toArray())[0].stockQty, await db.payments.count(), await db.sales.count()]
+  })
+  assert.deepEqual(await snapshot(), [2750, 0, 6, 2])
+  page.on('dialog', d => d.accept())
+  await button('انتقال از مصارف قبلی').click()
+  await button(/انتقال ۵۰۰.*به قرارداد/).click()
+  await page.getByText('انتقال از مصارف — کفش').waitFor()
+  await button('انتقال از مصارف قبلی').click()
+  await button(/انتقال ۲۵۰.*به قرارداد/).click()
+  await page.getByText(/باقی کل قرارداد: ۳۴۵٬۷۵۰/).waitFor()
+  assert.deepEqual(await snapshot(), [2750, 0, 6, 2])
+  await button('برگشت انتقال').first().click()
+  await button('برگشت انتقال').first().click()
+  await page.getByText(/باقی کل قرارداد: ۳۴۶٬۵۰۰/).waitFor()
+  assert.deepEqual(await snapshot(), [2750, 0, 6, 2])
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   assert.deepEqual(errors, [])
-  console.log('PASS: phone contract, solar year, prior payments with and without dates, installment, shoe settlement, cash and stock')
+  console.log('PASS: phone contract, solar year, prior payments with and without dates, installment, shoe settlement, expense transfers and reversals, cash and stock')
 } catch (e) {
   console.error(errors, (await page.locator('body').innerText()).slice(-800))
   throw e

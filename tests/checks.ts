@@ -100,6 +100,7 @@ import * as shippingOps from '../src/lib/ops'
 import { buildCashLedger, buildCustomerLedger, buildLenderLedger, summarizeLenderAccount, pageTotals } from '../src/lib/ledger'
 import { SIDE_LABEL, SIDE_TONE, afterThis, changeWord, headline, netOfCreditor, netOfCustomer, sideOf, standing, totals, withAfter } from '../src/lib/accountWords'
 import { fmtMoney, addCalendarDays } from '../src/lib/format'
+import { transferExpense, transferableExpenses, undoExpenseTransfer } from '../src/lib/contractTransfers'
 import { accrued, balanceToday, createContract, dailyCharges, expensesForPeriod, payableLimit, voidContract } from '../src/lib/fixedExpenses'
 import { runIntegrityCheck, fixMismatch, computeCustomerBalances } from '../src/lib/integrity'
 import { retailVsWholesale, byModel, byCustomer, byMonth, changePct } from '../src/lib/analytics'
@@ -4084,6 +4085,127 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       eq('قرض کم شد', (await db.suppliers.get(lenderId))!.balance, 150000)
       eq('بعد از پرداخت هم مفاد صفر است', (await settlement()).yearProfit, 0)
       is('مالک همچنان تنها شریک است', (await db.suppliers.get(meId))!.kind, 'partner')
+    }
+  },
+  {
+    name: 'انتقال مصرف نقدی و کفش به قرارداد — یک مصرف روزانه، یک فروش و یک کسر صندوق',
+    run: async () => {
+      const today = startOfDay()
+      const id = await createContract({ place: 'دکان ۴', payee: 'جمال', category: 'کرایهٔ دکان',
+        start: today, end: addCalendarDays(today, 9), total: 1000 })
+      const account = async () => (await db.suppliers.get(id))!
+      const target = await account()
+      await seedCash(5000)
+      const variantId = await makeVariant({ purchasePrice: 300 })
+      await setOpeningStock(variantId, 3)
+      const cashId = await addExpense({ type: 'business', categoryName: 'کرایه', amount: 400, date: today })
+      const goods = await payExpenseWithGoods({ personName: 'جمال', categoryName: 'کرایه', lines: [
+        { variantId, productName: 'کفش', size: '۴۳', color: 'سیاه', qty: 1, unitPrice: 500 }
+      ] })
+      const candidates = await transferableExpenses()
+      eq('هر دو سند', candidates.length, 2)
+      const cash = candidates.find(s => s.expense.id === cashId)!
+      const shoes = candidates.find(s => s.expense.id === goods.expenseId)!
+      await transferExpense(target, cash)
+      await transferExpense(target, shoes)
+      await throws('تکرار سند', () => transferExpense(target, cash))
+      const linked = (await db.expenses.get(goods.expenseId))!
+      const wire = await encodeRefs('expenses', linked as unknown as Record<string, unknown>)
+      is('شناسهٔ محلی قرارداد فرستاده نشد', wire.contractSupplierId, undefined)
+      is('بازخوانی بر اساس شناسهٔ جهانی', (await decodeRefs('expenses', { ...wire, contractSupplierId: 999 })).contractSupplierId, id)
+      await throws('قرارداد هنوز نرسیده', () => decodeRefs('expenses', { ...wire, contractTransfer: { contractUuid: 'missing' } }))
+      eq('باقی قرارداد', payableLimit(await account()), 100)
+      eq('طلبکار قبلی', (await db.suppliers.get(goods.creditorId))!.balance, 0)
+      eq('هیچ سند تکراری نماند', (await transferableExpenses()).length, 0)
+      const expenses = await expensesForPeriod(today, addCalendarDays(today, 1))
+      eq('تنها کرایهٔ روزانه', expenses.length, 1)
+      const report = profitSummary({ sales: await db.sales.toArray(), returns: [], expenses, variants: await db.variants.toArray(),
+        readyTradeUuids: new Set(), readyReceiptUuids: new Set() })
+      eq('فایدهٔ کفش منهای کرایهٔ روزانه', report.netProfit, 100)
+      eq('سرمایهٔ قبلی دست نخورد', await contractCapitalAdjustment(), 0)
+      await throws('حذف مصرف وصل‌شده', () => deleteExpense(cashId))
+      await throws('حذف فروش وصل‌شده', () => deleteSale(goods.saleId))
+      await throws('حذف پرداخت وصل‌شده', () => deletePayment(goods.paymentId))
+      const opening = await recordPriorContractPayment(id, 100, null, 'یک جوره', 'goods')
+      is('کفش قبلی', (await db.payments.get(opening))!.openingGoods, true)
+      eq('کفش قبلی مفاد نیست', await contractCapitalAdjustment(), 100)
+      eq('صندوق فقط یک بار', await cashBalance(), 4600)
+      eq('کفش فقط یک بار', await stockOf(variantId), 2)
+      eq('یک فروش', await db.sales.count(), 1)
+      eq('کنترول حساب‌ها', (await runIntegrityCheck()).mismatches.length, 0)
+      await undoExpenseTransfer(target, linked)
+      await throws('برگشت تکراری', () => undoExpenseTransfer(target, linked))
+      eq('مصرف کفش برگشت خورد', (await expensesForPeriod(today, addCalendarDays(today, 1))).length, 2)
+      eq('رد انتقال', (await db.expenses.get(goods.expenseId))!.reversedTransfers!.length, 1)
+      eq('باقی قرارداد بعد از برگشت', payableLimit(await account()), 500)
+      eq('موجودی تغییر نکرد', await stockOf(variantId), 2)
+      eq('کنترول حساب‌ها بعد از برگشت', (await runIntegrityCheck()).mismatches.length, 0)
+    }
+  },
+  {
+    name: 'انتقال مصرف پیش از سرمایه و جلوگیری از انتقال سند نامعلوم، مازاد و دورهٔ بسته',
+    run: async () => {
+      await seedCash(5000)
+      const today = startOfDay()
+      const yesterday = addCalendarDays(today, -1)
+      const id = await createContract({ place: 'گدام', payee: 'علی', category: 'کرایهٔ گدام',
+        start: today, end: addCalendarDays(today, 9), total: 1000 })
+      const target = (await db.suppliers.get(id))!
+      const expense = { date: yesterday, type: 'business' as const, amount: 600, categoryName: 'کرایه' }
+      await addExpense(expense)
+      await db.expenses.add({ ...expense, cashPostingUuid: 'missing' })
+      const variantId = await makeVariant({ purchasePrice: 300 })
+      await setOpeningStock(variantId, 2)
+      const data = { date: yesterday, categoryName: 'کرایه', personName: 'علی',
+        lines: [{ variantId, productName: 'کفش', size: '۴۳', color: 'سیاه', qty: 1, unitPrice: 500 }] }
+      await payExpenseWithGoods(data)
+      await payExpenseWithGoods(data)
+      const candidates = await transferableExpenses()
+      eq('دو سند مشابه کفش و سند بی‌حرکت صندوق رد شد', candidates.length, 1)
+      await startYear('مالک')
+      await recordPriorContractPayment(id, 500, null)
+      await throws('بیشتر از باقی قرارداد', () => transferExpense(target, candidates[0]))
+      await deletePayment((await db.payments.filter(p => !!p.openingDateUnknown).first())!.id!)
+      await transferExpense(target, candidates[0])
+      eq('انتقال از پیش از سرمایه مفاد نیست', await contractCapitalAdjustment(), 600)
+      await db.settings.put({ key: 'partnershipClosedThrough', value: today })
+      const linked = (await db.expenses.get(candidates[0].expense.id!))!
+      await throws('برگشت در دورهٔ بسته', () => undoExpenseTransfer(target, linked))
+    }
+  },
+  {
+    name: 'انتقال کرایه در دستگاه دوم و بکاپ — بازپخش و برگشت با شمارهٔ محلی متفاوت',
+    run: async () => {
+      const today = startOfDay()
+      const id = await createContract({ place: 'دکان ۲', payee: 'سلیم', category: 'کرایهٔ دکان',
+        start: today, end: addCalendarDays(today, 9), total: 1000 })
+      const target = (await db.suppliers.get(id))!
+      await seedCash(2000)
+      const expenseId = await addExpense({ date: today, amount: 500, categoryName: 'کرایه', type: 'business' })
+      const snapshot = async () => {
+        const e = (await db.expenses.get(expenseId))!
+        return { uuid: e.uuid!, deleted: false, data: await encodeRefs('expenses', { ...e }) }
+      }
+      const source = (await transferableExpenses())[0]
+      await transferExpense(target, source)
+      const transferred = await snapshot()
+      const backup = await exportBackup()
+      await undoExpenseTransfer(target, (await db.expenses.get(expenseId))!)
+      const reversed = await snapshot()
+      await fresh()
+      const local = await db.suppliers.add({ name: 'شخص دیگر', kind: 'expenseCreditor', balance: 0 })
+      await importBackup(backup)
+      const actual = async () => (await db.suppliers.where('uuid').equals(target.uuid!).first())!
+      is('شمارهٔ قرارداد تغییر کرد', (await actual()).id !== id, true)
+      eq('کنترول حساب پس از بازگرداندن بکاپ', (await runIntegrityCheck()).mismatches.length, 0)
+      for (const row of [transferred, transferred]) await applyRemoteRow('expenses', row)
+      eq('پرداخت فقط یک بار', (await actual()).balance, -500)
+      eq('حساب محلی تغییر نکرد', (await db.suppliers.get(local))!.balance, 0)
+      for (const row of [reversed, reversed]) await applyRemoteRow('expenses', row)
+      eq('برگشت فقط یک بار', (await actual()).balance, 0)
+      eq('سند به مصارف برگشت', (await transferableExpenses()).length, 1)
+      eq('صندوق دوباره کم نشد', await cashBalance(), 1500)
+      eq('کنترول پس از همگام‌سازی', (await runIntegrityCheck()).mismatches.length, 0)
     }
   },
   {

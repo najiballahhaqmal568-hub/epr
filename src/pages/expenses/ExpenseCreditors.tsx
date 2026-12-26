@@ -1,4 +1,5 @@
 import { accrued, balanceToday, payableLimit, voidContract } from '../../lib/fixedExpenses'
+import { transferableExpenses, transferExpense, undoExpenseTransfer, type TransferSource } from '../../lib/contractTransfers'
 import { ContractDateField, useContractDate } from './ContractDateField'
 import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
@@ -54,7 +55,7 @@ export default function ExpenseCreditors() {
   )
 }
 export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onClose: () => void }) {
-  const [mode, setMode] = useState<'none' | 'cash' | 'goods' | 'prior'>('none')
+  const [mode, setMode] = useState<'none' | 'cash' | 'goods' | 'prior' | 'transfer'>('none')
   const [amount, setAmount] = useState('')
   const [variantId, setVariantId] = useState<number | ''>('')
   const [qty, setQty] = useState('1')
@@ -73,12 +74,17 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
     () => db.expenses.filter((e) => !e.deleted && e.creditorId === creditor.id && (e.creditAmount ?? 0) > 0).reverse().sortBy('date'),
     [creditor.id]
   )
+  const transfers = useLiveQuery(() => creditor.fixedContract
+    ? db.expenses.filter(e => !e.deleted && e.contractSupplierId === creditor.id && !!e.contractTransfer).toArray()
+    : [], [creditor.id])
   const deliveries = useLiveQuery(async () => {
     if (!creditor.fixedContract) return new Map<string, string>()
-    const sales = await db.sales.filter(s => !s.deleted && s.expenseCreditorId === creditor.id && !!s.groupUuid).toArray()
+    const groups = new Set(transfers?.map(e => e.contractTransfer?.groupUuid))
+    const sales = await db.sales.filter(s => !s.deleted && !!s.groupUuid &&
+      (s.expenseCreditorId === creditor.id || groups.has(s.groupUuid))).toArray()
     return new Map(sales.map(s => [s.groupUuid!, s.lines.map(l =>
       `${l.productName} ${l.size} ${l.color} · ${fmtNum(l.qty)} جوره × ${fmtMoney(l.unitPrice)}`).join('، ')]))
-  }, [creditor.id])
+  }, [creditor.id, transfers])
   const options = useLiveQuery(async () => {
     const [products, variants] = await Promise.all([
       db.products.filter((p) => !p.deleted).toArray(),
@@ -147,11 +153,19 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
           <button className="rounded-xl bg-amber-600 py-2 font-bold text-white" onClick={() => { setMode(mode === 'goods' ? 'none' : 'goods'); reset() }}>
             کفش دادیم
           </button>
+          {contract && <button className="col-span-2 rounded-xl bg-teal-800 py-2 font-bold text-white"
+            onClick={() => { setMode(mode === 'transfer' ? 'none' : 'transfer'); reset() }}>
+            انتقال از مصارف قبلی
+          </button>}
           {contract && <button className="col-span-2 rounded-xl border border-teal-700 py-2 font-bold text-teal-800"
             onClick={() => { setMode(mode === 'prior' ? 'none' : 'prior'); reset() }}>
             پرداخت قبلی (پیش از اپ)
           </button>}
         </div>
+      )}
+
+      {mode === 'transfer' && contract && !accessFlags.readOnly && debt > 0 && (
+        <TransferForm account={current} remaining={debt} onSaved={() => setMode('none')} />
       )}
 
       {mode === 'prior' && contract && !accessFlags.readOnly && debt > 0 && (
@@ -160,6 +174,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
 
       {mode === 'cash' && (
         <div className="mb-3 rounded-xl border border-teal-200 bg-teal-50 p-3">
+          {contract && <p className="mb-2 text-sm">این پرداخت از صندوق کم می‌شود. اگر قبلاً ثبت کرده‌اید، «انتقال از مصارف قبلی» را بزنید.</p>}
           <Field label="مبلغ پرداخت *">
             <input className={inputCls} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
@@ -186,6 +201,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
       {mode === 'goods' && (
         <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
           <p className="mb-2 text-xs text-amber-800">قیمت توافقی از {contract ? 'باقی کل قرارداد' : 'قرض'} کم می‌شود. فایده یا زیان کفش در راپور امروز حساب می‌شود.</p>
+          {contract && <p className="mb-2 text-sm">کفش از گدام کم می‌شود. اگر قبلاً ثبت کرده‌اید، «انتقال از مصارف قبلی» را بزنید.</p>}
           <Field label="کفش موجود در گدام *">
             <VariantSearchPicker
               options={options}
@@ -272,16 +288,21 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
       )}
 
       <p className="mb-2 font-bold text-slate-700">{contract ? 'پرداخت‌های قرارداد' : 'دفتر حساب مصرف'}</p>
-      {contract && !accessFlags.readOnly && payments?.length === 0 && <button className="min-h-11 text-sm font-bold text-red-700"
+      {contract && !accessFlags.readOnly && payments?.length === 0 && transfers?.length === 0 && <button className="min-h-11 text-sm font-bold text-red-700"
         onClick={async () => {
           if (!confirm('قرارداد اشتباه بوده و تمام مصارف روزانهٔ آن برگشت شود؟')) return
           try { await voidContract(current.id!); onClose() }
           catch (e) { setError(e instanceof Error ? e.message : String(e)) }
         }}>ابطال قرارداد اشتباه</button>}
       {withAfter([...(expenses ?? []).map((e) => ({ date: e.date, label: e.categoryName, change: -(e.creditAmount ?? 0), kind: 'expense' as const, id: e.id!, note: e.note })),
+        ...(transfers ?? []).map(e => ({
+          date: e.date, kind: 'transfer' as const, id: e.id!, expense: e, change: e.amount,
+          label: e.contractTransfer?.method === 'goods' ? 'انتقال از مصارف — کفش' : 'انتقال از مصارف — پول نقد',
+          note: [e.categoryName, e.creditorName, e.note, deliveries?.get(e.contractTransfer?.groupUuid ?? '')].filter(Boolean).join(' · ')
+        })),
         ...(payments ?? []).map((p) => ({
           date: p.date,
-          label: p.expenseCreditorSettlement === 'opening' ? 'پرداخت قبلی — پیش از اپ'
+          label: p.expenseCreditorSettlement === 'opening' ? (p.openingGoods ? 'کفش دادیم — پیش از اپ' : 'پرداخت قبلی — پیش از اپ')
             : p.expenseCreditorSettlement === 'goods' ? 'پرداخت با کفش' : 'پرداخت نقدی',
           dateLabel: p.expenseCreditorSettlement === 'opening'
             ? p.openingDateUnknown ? 'تاریخ پرداخت نامعلوم' : fmtDateShort(p.date)
@@ -305,6 +326,14 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
                   : <p className="text-xs text-slate-500">{changeWord(row.change)}</p>)}
               </div>
             </div>
+            {row.kind === 'transfer' && !accessFlags.readOnly && (
+              <button className="mt-1 min-h-11 w-full border-t text-sm font-bold text-red-700"
+                onClick={async () => {
+                  if (!confirm('مبلغ ' + fmtMoney(row.change) + ' به مصارف عادی برگردد؟ صندوق و گدام تغییر نمی‌کند.')) return
+                  try { await undoExpenseTransfer(current, row.expense) }
+                  catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+                }}>برگشت انتقال</button>
+            )}
             {row.kind === 'payment' && !accessFlags.readOnly && (
               <button
                 className="mt-1 w-full border-t border-red-100 pt-1 text-xs font-bold text-red-600"
@@ -333,6 +362,7 @@ function PriorPaymentForm({ creditorId, remaining, onSaved }: {
 }) {
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
+  const [goods, setGoods] = useState(false)
   const [unknown, setUnknown] = useState(false)
   const [error, setError] = useState('')
   const field = useContractDate('unset')
@@ -345,7 +375,7 @@ function PriorPaymentForm({ creditorId, remaining, onSaved }: {
   async function save() {
     if (!valid || paidOn === undefined) return
     try {
-      await recordPriorContractPayment(creditorId, value, paidOn, note)
+      await recordPriorContractPayment(creditorId, value, paidOn, note, goods ? 'goods' : 'cash')
       onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -353,8 +383,19 @@ function PriorPaymentForm({ creditorId, remaining, onSaved }: {
   }
 
   return <div className="mb-3 rounded-xl border border-teal-200 bg-teal-50 p-3">
-    <p className="mb-3 text-sm text-teal-950">فقط پولی را بنویسید که پیش از استفاده از اپ داده‌اید و هنوز در این قرارداد ثبت نشده است. از صندوق فعلی چیزی کم نمی‌شود.</p>
-    <Field label="مبلغ پرداخت قبلی (افغانی) *">
+    <p className="mb-3 text-sm text-teal-950">فقط برای پول یا کفشی که پیش از استفاده از اپ داده‌اید و در اپ ثبت نشده است. اگر سند مصرف دارید، «انتقال از مصارف قبلی» را بزنید.</p>
+    <Field label="پیش از اپ چه دادید؟">
+      <select className={inputCls} value={goods ? 'goods' : 'cash'} onChange={e => {
+        setGoods(e.target.value === 'goods')
+        setAmount('')
+        setError('')
+      }}>
+        <option value="cash">پول نقد</option>
+        <option value="goods">کفش</option>
+      </select>
+    </Field>
+    {goods && <p className="mb-2 text-sm">کفش از گدام فعلی کم نمی‌شود و فروش تازه ثبت نمی‌شود.</p>}
+    <Field label={goods ? 'مجموع قیمت توافقی کفش‌ها (افغانی) *' : 'مبلغ پرداخت قبلی (افغانی) *'}>
       <input className={inputCls} inputMode="numeric" value={amount} onChange={e => setAmount(e.target.value)} />
     </Field>
     {!unknown && <ContractDateField label="پرداخت قبلی" field={field} />}
@@ -362,13 +403,64 @@ function PriorPaymentForm({ creditorId, remaining, onSaved }: {
       <input type="checkbox" checked={unknown} onChange={e => setUnknown(e.target.checked)} />
       تاریخ دقیق پرداخت را به یاد ندارم
     </label>
-    <Field label="یادداشت یا شمارهٔ رسید">
+    <Field label={goods ? 'نام و تعداد جوره یا شمارهٔ رسید' : 'یادداشت یا شمارهٔ رسید'}>
       <input className={inputCls} value={note} onChange={e => setNote(e.target.value)} />
     </Field>
     {value > remaining && <p role="alert">مبلغ از باقی قرارداد بیشتر است.</p>}
     {paidOn != null && paidOn > today && <p role="alert">تاریخ پرداخت نمی‌تواند در آینده باشد.</p>}
     {valid && <p className="mb-2 text-sm font-bold">باقی قرارداد پس از ثبت: {fmtMoney(remaining - value)}</p>}
     {error && <p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
-    <PrimaryBtn disabled={!valid} onClick={save}>ثبت پرداخت قبلی بدون کسر از صندوق</PrimaryBtn>
+    <PrimaryBtn disabled={!valid} onClick={save}>{goods ? 'ثبت کفش قبلی بدون کسر از گدام' : 'ثبت پرداخت قبلی بدون کسر از صندوق'}</PrimaryBtn>
+  </div>
+}
+
+function TransferForm({ account, remaining, onSaved }: {
+  account: Supplier
+  remaining: number
+  onSaved: () => void
+}) {
+  const sources = useLiveQuery(transferableExpenses, [])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [search, setSearch] = useState('')
+  async function save(source: TransferSource) {
+    const e = source.expense
+    if (busy || !confirm([e.categoryName, fmtDateShort(e.date), fmtMoney(e.amount),
+      'به حساب ' + account.name + ' انتقال شود؟',
+      'باقی قرارداد پس از انتقال: ' + fmtMoney(remaining - e.amount),
+      'این مبلغ از مصارف عادی برداشته می‌شود. صندوق و گدام تغییر نمی‌کند.'].join('\n'))) return
+    setBusy(true)
+    try {
+      await transferExpense(account, source)
+      onSaved()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setBusy(false)
+    }
+  }
+  const rows = sources?.filter(({ expense: e }) =>
+    [e.categoryName, e.creditorName, e.note, fmtDateShort(e.date), e.amount, fmtNum(e.amount)].join(' ').includes(search.trim()))
+  return <div className="mb-3 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm">
+    <p>سند پول یا کفشی را که قبلاً بابت همین قرارداد داده‌اید، انتخاب کنید. از صندوق یا گدام دوباره کم نمی‌شود. تنها سهم روزانهٔ قرارداد مصرف حساب می‌شود.</p>
+    <p className="my-2 text-xs">فقط مصارف تجارتی دورهٔ باز با پرداخت کامل نقدی یا سند مشخص پرداخت با کفش نشان داده می‌شود.</p>
+    <input aria-label="جستجو در مصارف قبلی" placeholder="نوع مصرف، نام شخص، مبلغ یا یادداشت" className={inputCls}
+      value={search} onChange={e => setSearch(e.target.value)} />
+    {error && <p role="alert" className="my-2 text-red-700">{error}</p>}
+    {!rows ? <p>در حال جستجو…</p> : !rows.length && <p className="mt-2">سند قابل انتقال یافت نشد.</p>}
+    <div className="max-h-72 overflow-y-auto">
+      {rows?.map(source => {
+        const e = source.expense
+        return <div className="mt-2 rounded-lg bg-white p-2" key={e.id}>
+          <p className="font-bold">{e.categoryName} · {fmtMoney(e.amount)}</p>
+          <p>{e.dateOnly ? fmtDateShort(e.date) : fmtDate(e.date)} · {source.method === 'goods' ? 'کفش' : 'پول نقد'}</p>
+          {e.creditorName && <p>{e.creditorName}</p>}
+          {e.note && <p className="break-words">{e.note}</p>}
+          {source.lines?.map((l, i) => <p key={i}>{l.productName} {l.size} {l.color} · {fmtNum(l.qty)} جوره × {fmtMoney(l.unitPrice)}</p>)}
+          {e.amount > remaining ? <p className="text-amber-800">مبلغ از باقی قرارداد بیشتر است.</p>
+            : <button disabled={busy} className="mt-1 min-h-11 w-full rounded-lg bg-teal-800 font-bold text-white"
+              onClick={() => save(source)}>انتقال {fmtMoney(e.amount)} به قرارداد</button>}
+        </div>
+      })}
+    </div>
   </div>
 }

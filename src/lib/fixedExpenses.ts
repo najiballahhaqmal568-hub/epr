@@ -86,7 +86,7 @@ export function dailyCharges(s: Supplier, from: number, until: number, now = Dat
 export async function expensesForPeriod(from: number, until: number, now = Date.now()): Promise<ReportExpense[]> {
   if (from >= until) return []
   const [rows, accounts] = await Promise.all([
-    db.expenses.where('date').between(from, until, true, false).filter(e => !e.deleted).toArray(),
+    db.expenses.where('date').between(from, until, true, false).filter(e => !e.contractTransfer && !e.deleted).toArray(),
     db.suppliers.filter(s => !s.deleted && !!s.fixedContract).toArray()
   ])
   return [...rows, ...accounts.flatMap(s => dailyCharges(s, from, until, now))]

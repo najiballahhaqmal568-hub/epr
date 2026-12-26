@@ -77,6 +77,12 @@ export function validateBackup(version: unknown, data: Record<string, Row[]>, re
     }
     link('customers', row.customerId)
     link('expenseCategories', row.categoryId)
+    if (table === 'expenses' && (row.contractTransfer || row.contractSupplierId != null)) {
+      const account = data.suppliers?.find(s => s.id === row.contractSupplierId)
+      const transfer = row.contractTransfer as Row | undefined
+      if (!account?.fixedContract || !account.uuid || account.uuid !== transfer?.contractUuid ||
+          row.type !== 'business' || !['cash', 'goods'].includes(String(transfer?.method))) invalid(table)
+    }
     for (const k of ['supplierId','lenderId','expenseCreditorId','sarrafId','landingSarrafId','creditorId']) link('suppliers', row[k], table === 'purchases' && k === 'supplierId')
     if (table === 'payments' || table === 'returns') {
       const kind = row.partyType ?? row.kind

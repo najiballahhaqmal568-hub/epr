@@ -41,7 +41,7 @@ export function unusualActivity(sales: Sale[], expenses: Expense[], today: numbe
   }
   const baseline = new Map<string, number[]>()
   const last = new Map<string, Expense>()
-  const rows = expenses.filter(e => !e.deleted && !e.correctedByUuid && !e.shopClosed && !e.shippingPaymentUuid &&
+  const rows = expenses.filter(e => !e.contractTransfer && !e.deleted && !e.correctedByUuid && !e.shopClosed && !e.shippingPaymentUuid &&
     e.type === 'business' && e.amount > 0 && e.date >= history && e.date < to).sort((a, b) => a.date - b.date)
   const category = (e: Expense) => e.categoryId == null ? e.categoryName.trim() : '#' + e.categoryId
   for (const e of rows) {

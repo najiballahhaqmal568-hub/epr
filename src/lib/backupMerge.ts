@@ -68,7 +68,7 @@ export async function mergeShopRecords(data: Backup, conflicts: SyncStateRow[], 
       remap(row, 'variantId', 'variants')
       remap(row, 'customerId', 'customers')
       remap(row, 'categoryId', 'expenseCategories')
-      for (const field of ['supplierId', 'sarrafId', 'landingSarrafId', 'lenderId', 'expenseCreditorId', 'creditorId']) remap(row, field, 'suppliers')
+      for (const field of ['supplierId', 'sarrafId', 'landingSarrafId', 'lenderId', 'expenseCreditorId', 'creditorId', 'contractSupplierId']) remap(row, field, 'suppliers')
       if (row.directPayment) remap(row.directPayment as Row, 'supplierId', 'suppliers')
       if (table === 'payments' || table === 'returns') remap(row, 'partyId', (row.partyType ?? row.kind) === 'customer' ? 'customers' : 'suppliers')
       if (table === 'returns') remap(row, 'refId', row.kind === 'customer' ? 'sales' : 'purchases')

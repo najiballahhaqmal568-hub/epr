@@ -60,7 +60,7 @@ export function profitSummary(input: ProfitInput): ProfitSummary {
   const returnedProfit = input.returns.filter(r => !r.deleted && r.kind === 'customer')
     .reduce((s, r) => s + returnProfit(r), 0)
   const grossProfit = salesProfit - returnedProfit
-  const business = input.expenses.filter(e => !e.deleted && !e.shopClosed && e.type === 'business')
+  const business = input.expenses.filter(e => !e.contractTransfer && !e.deleted && !e.shopClosed && e.type === 'business')
   const businessExpenses = business.reduce((s, e) => s + e.amount, 0)
   const categories = new Map<string, number>()
   for (const e of business) categories.set(e.categoryName, (categories.get(e.categoryName) ?? 0) + e.amount)

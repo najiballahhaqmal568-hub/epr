@@ -302,6 +302,7 @@ export interface Payment extends Synced {
   expenseCreditorSettlement?: 'cash' | 'goods' | 'opening'
   /** در پرداخت قبلی بدون تاریخ، date فقط زمان ثبت سند است. */
   openingDateUnknown?: boolean
+  openingGoods?: boolean
   settlementExcessMode?: 'cash' | 'credit'
   /** جزئیات کفشِ سند قبلی؛ چون نباید فروش یا حرکت گدام امروز ساخته شود. */
   goodsLines?: HistoricalGoodsLine[]
@@ -350,7 +351,20 @@ export interface ExpenseCategory extends Synced {
 
 export type ExpenseType = 'business' | 'home' | 'personal' | 'withdrawal'
 
+export interface ContractTransfer {
+  contractUuid: string
+  contractName: string
+  at: number
+  method: 'cash' | 'goods'
+  groupUuid?: string
+  beforeOpening?: boolean
+}
+
 export interface Expense extends Synced {
+  // The original cash posting or creditor and goods sale stay intact.
+  contractSupplierId?: number
+  contractTransfer?: ContractTransfer
+  reversedTransfers?: (ContractTransfer & { reversedAt: number })[]
   /** Calendar entries have an accounting day, but no reliable transaction time. */
   dateOnly?: boolean
   cashPostingUuid?: string
