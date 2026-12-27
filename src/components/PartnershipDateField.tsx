@@ -3,11 +3,12 @@ import { fmtNum, jalaliMonthWindow, startOfDay } from '../lib/format'
 import { Field, inputCls } from './ui'
 
 /** undefined برای امروز، null برای تاریخ دلخواه تا انتخاب روز. */
-export default function PartnershipDateField({ date, onDateChange, label = 'شروع سهم در مفاد و مصارف تجارت', earliest = 0 }: {
+export default function PartnershipDateField({ date, onDateChange, label = 'شروع سهم در مفاد و مصارف تجارت', earliest = 0, startOption }: {
   date: number | null | undefined
   onDateChange: (date: number | null | undefined) => void
   label?: string
   earliest?: number
+  startOption?: { selected: boolean; select: (active: boolean) => void }
 }) {
   const [monthOffset, setMonthOffset] = useState(0)
   const today = startOfDay()
@@ -21,11 +22,13 @@ export default function PartnershipDateField({ date, onDateChange, label = 'شر
   return (
     <>
       <Field label={label}>
-        <select className={inputCls} value={date === undefined ? 'today' : 'custom'} onChange={e => {
+        <select className={inputCls} value={startOption?.selected ? 'start' : date === undefined ? 'today' : 'custom'} onChange={e => {
           setMonthOffset(0)
+          startOption?.select(e.target.value === 'start')
           onDateChange(e.target.value === 'custom' ? null : undefined)
         }}>
           <option value="today">از امروز</option>
+          {startOption && <option value="start" disabled={!earliest}>از آغاز شراکت</option>}
           <option value="custom">از تاریخ دلخواه</option>
         </select>
       </Field>

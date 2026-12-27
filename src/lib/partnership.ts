@@ -19,8 +19,8 @@ import { db, type Supplier } from '../db'
 import { afn, addPartnerWithdrawal, recordCapitalCash } from './ops'
 import { netWorth } from './networth'
 import { fmtMoney, startOfDay } from './format'
-import { checkPartnerName, checkShareRoom, effectiveShareDate } from './shareSchedule'
-import { partnershipProfitShares } from './partnershipProfit'
+import { checkPartnerName, checkShareRoom, effectiveShareDate, shareAt } from './shareSchedule'
+import { compareTradingShares, partnershipProfitShares } from './partnershipProfit'
 
 export const PARTNERSHIP_START = 'partnershipStart'
 
@@ -138,28 +138,67 @@ export async function removePartner(id: number): Promise<void> {
   await db.suppliers.update(id, { deleted: true })
 }
 
-/**
- * اصلاح فیصدی سهم یک شریک در میان سال.
- * سهم مالک همیشه باقی‌ماندهٔ ۱۰۰٪ است، پس مجموع شرکا باید زیر ۱۰۰٪ بماند.
- */
-export async function setPartnerShare(id: number, share: number, effectiveDate = Date.now()): Promise<void> {
-  if (!Number.isFinite(share) || share <= 0 || share >= 100) throw new Error('فیصدی سهم باید بین ۱ و ۹۹ باشد')
-  await db.transaction('rw', db.suppliers, db.settings, async () => {
-    const p = await db.suppliers.get(id)
-    if (!p || p.deleted || p.kind !== 'partner') throw new Error('شریک یافت نشد')
-    const recordedAt = Date.now()
-    const { from } = await effectiveShareDate(effectiveDate, recordedAt)
-    const history = p.shareHistory ?? []
-    if (from < (p.profitShareStart ?? 0)) throw new Error('تاریخ تغییر پیش از آغاز شراکت است')
-    if (from < (history[history.length - 1]?.from ?? 0)) throw new Error('تاریخ تغییر پیش از آخرین تغییر فیصدی است')
-    if (p.share === share) return
-    const others = (await listPartners())
-      .filter(x => x.id !== id && (x.profitShareStart !== undefined) === (p.profitShareStart !== undefined))
+export type ShareEffectiveDate = 'start' | 'today' | number
+
+const shareTables = [db.suppliers, db.settings, db.cashMovements, db.sales, db.returns, db.expenses,
+  db.variants, db.payments, db.purchases, db.adjustments, db.customers, db.products, db.syncState]
+
+async function shareChangePlan(id: number, share: number, when: ShareEffectiveDate) {
+  if (!Number.isFinite(share) || share <= 0 || share >= 100) throw new Error('فیصدی سهم باید بیشتر از صفر و کمتر از ۱۰۰ باشد')
+  const partners = await listPartners()
+  const index = partners.findIndex(p => p.id === id)
+  const p = partners[index]
+  if (!p) throw new Error('شریک یافت نشد')
+  const now = Date.now()
+  const openFrom = Math.max(Number((await db.settings.get(PARTNERSHIP_START))?.value ?? 0),
+    Number((await db.settings.get('partnershipClosedThrough'))?.value ?? 0))
+  const first = Math.max(openFrom, p.profitShareStart ?? 0)
+  if (when === 'start' && !first) throw new Error('تاریخ آغاز شراکت معلوم نیست. تاریخ دلخواه را انتخاب کنید.')
+  const date = when === 'start' ? first : when === 'today' ? now : when
+  const period = await effectiveShareDate(date, now)
+  if (period.from < startOfDay(first)) throw new Error('تاریخ تغییر پیش از آغاز شراکت است')
+  // Opening or closing a year can happen partway through the selected day.
+  const from = Math.max(period.from, first)
+  if (from > now) throw new Error('دورهٔ نو هنوز شروع نشده است')
+  const history = p.shareHistory ?? []
+  const replaced = history.filter(change => change.from > from)
+  const previous = shareAt(p, from)
+  const changed = previous !== share || replaced.some(change => change.share !== share)
+  if (changed) {
+    const others = partners.filter(x => x.id !== id && (x.profitShareStart !== undefined) === (p.profitShareStart !== undefined))
     checkShareRoom(others, share, from)
-    await db.suppliers.update(id, {
-      share,
-      shareHistory: [...history, { from, previous: p.share ?? 0, share, recordedAt }]
-    })
+  }
+  // Keep earlier rates (including same-day edits) in chronological order.
+  // Later rates remain auditable without becoming effective again.
+  const patch = {
+    share,
+    shareHistory: [...history.filter(change => change.from <= from), { from, previous, share, recordedAt: now }],
+    ...(replaced.length && { replacedShareChanges: [...(p.replacedShareChanges ?? []),
+      ...replaced.map(change => ({ ...change, replacedAt: now }))] })
+  }
+  return { partners, index, now, openFrom, from, previous, replaced, patch, changed }
+}
+
+async function describeShareChange(plan: Awaited<ReturnType<typeof shareChangePlan>>) {
+  const { partners, index, now, openFrom, from, previous, replaced, patch, changed } = plan
+  const p = partners[index]
+  const impact = await compareTradingShares(partners, index, changed ? { ...p, ...patch } : p, openFrom, now)
+  const token = JSON.stringify([p.uuid, p.name, p.profitShareStart, p.share, p.shareHistory, openFrom, from, patch.share, impact])
+  return { from, previous, replaced, changed, token, ...impact }
+}
+
+export function previewPartnerShare(id: number, share: number, when: ShareEffectiveDate) {
+  return db.transaction('r', shareTables, async () => describeShareChange(await shareChangePlan(id, share, when)))
+}
+
+export async function setPartnerShare(id: number, share: number, when: ShareEffectiveDate = 'today',
+  expectedPreview?: string): Promise<void> {
+  await db.transaction('rw', expectedPreview === undefined ? [db.suppliers, db.settings] : shareTables, async () => {
+    const plan = await shareChangePlan(id, share, when)
+    if (plan.replaced.length && !expectedPreview) throw new Error('برای جایگزینی تغییرات بعدی، اول پیش‌نمایش را تأیید کنید.')
+    if (expectedPreview !== undefined && (await describeShareChange(plan)).token !== expectedPreview)
+      throw new Error('حساب تغییر کرده است. پیش‌نمایش تازه را بررسی و دوباره تأیید کنید.')
+    if (plan.changed) await db.suppliers.update(id, plan.patch)
   })
 }
 

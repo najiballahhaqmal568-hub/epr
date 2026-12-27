@@ -79,6 +79,20 @@ export async function partnerTradingSummaries(partners: Supplier[], now = Date.n
   })
 }
 
+/** The two schedules must use exactly the same documents, costs and rounding. */
+export async function compareTradingShares(partners: Supplier[], index: number, updated: Supplier,
+  openFrom: number, now: number) {
+  const until = addCalendarDays(now, 1)
+  const records = await readTradingRecords(openFrom, until, now)
+  const calculate = (schedule: Supplier[]) => {
+    const parts = tradingShares(schedule, records, openFrom, until, openFrom)
+    return { net: parts.shares[index], rent: parts.rentShares[index], other: parts.otherExpenseShares[index] }
+  }
+  const before = calculate(partners)
+  const after = updated === partners[index] ? before : calculate(partners.map((p, i) => i === index ? updated : p))
+  return { before, after, difference: after.net - before.net }
+}
+
 function profitForPeriod(records: ProfitInput, from: number, until: number) {
   const inPeriod = (row: { date: number }) => row.date >= from && row.date < until
   return profitSummary({

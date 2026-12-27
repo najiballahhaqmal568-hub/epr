@@ -8,10 +8,11 @@ import { addPartnerWithdrawal, afn } from '../../lib/ops'
 import PartnershipDateField from '../../components/PartnershipDateField'
 import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import { netWorth } from '../../lib/networth'
-import { contractCapitalAdjustment, addPartner, setPartnerCapital, setPartnerShare, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
+import { contractCapitalAdjustment, addPartner, setPartnerCapital, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
 import { parseNum } from '../../lib/format'
 import { partnerTradingSummaries, partnershipProfitShares } from '../../lib/partnershipProfit'
 import Row from './Row'
+import PartnerShareModal from './PartnerShareModal'
 
 /**
  * شرکا و سرمایه — روش سنتی آخر سال:
@@ -32,9 +33,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [dateError, setDateError] = useState('')
-  // فیصدی نو برای اصلاح سهم شریک
   const [partnerDate, setPartnerDate] = useState<number | null>()
-  const [shareStr, setShareStr] = useState('')
 
   const partners = useLiveQuery(() => db.suppliers.filter((x) => !x.deleted && x.kind === 'partner').toArray(), [])
   const movements = useLiveQuery(() => db.cashMovements.filter((m) => !m.deleted).toArray(), [])
@@ -67,8 +66,6 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
   const start = yearStart ?? 0
   const sharePeriodStart = Math.max(start, closedThrough ?? 0)
   const editingShare = action?.kind === 'share' ? partners?.find(p => p.id === action.id) : undefined
-  const earliestChange = Math.max(sharePeriodStart, editingShare?.profitShareStart ?? 0,
-    ...(editingShare?.shareHistory ?? []).map(change => change.from))
   // سندهای نوِ خانه/شخصی کل مبلغ را نگه می‌دارند، حتی اگر بخشی قرض باشد.
   // حرکت صندوقِ همان سند دوباره جمع نمی‌شود؛ سندهای قدیمی همچنان از حرکت صندوق خوانده می‌شوند.
   const legacyDraws = movements?.filter((m) =>
@@ -158,6 +155,12 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
                   <span className="block text-xs text-slate-500">ثبت در {fmtDate(change.recordedAt)}</span>
                 </p>
               ))}
+              {p.replacedShareChanges?.map((change, i) => (
+                <p className="mt-2 border-t border-slate-200 pt-1" key={i}>
+                  {fmtDateShort(change.from)}، از {fmtShare(change.previous)} به {fmtShare(change.share)}
+                  <span className="block text-xs text-slate-500">ثبت در {fmtDate(change.recordedAt)} · در {fmtDate(change.replacedAt)} جایگزین شد و دیگر حساب نمی‌شود.</span>
+                </p>
+              ))}
             </details>
           )}
           <p className="mt-1 text-xs text-slate-500">برداشت/مصرف امسال: {fmtMoney(wSince(p.name))}</p>
@@ -181,17 +184,14 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
               جزئیات ←
             </button>
           </div>
-          <div className="mt-1">
+          {!accessFlags.readOnly && <div className="mt-1">
             <button
-              className="text-xs font-bold text-slate-600"
-              onClick={() => {
-                setAction({ kind: 'share', id: p.id!, name: p.name })
-                setPartnerDate(undefined); setShareStr(String(p.share ?? 0)); setError('')
-              }}
+              className="min-h-11 text-xs font-bold text-slate-600"
+              onClick={() => setAction({ kind: 'share', id: p.id!, name: p.name })}
             >
               ✏️ اصلاح فیصدی سهم ({fmtShare(p.share ?? 0)})
             </button>
-          </div>
+          </div>}
         </div>
       ))}
       {overCapital && (
@@ -320,32 +320,8 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
         </Modal>
       )}
 
-      {action && action.kind === 'share' && (
-        <Modal title={`اصلاح فیصدی سهم — ${action.name}`} onClose={() => setAction(null)}>
-          <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-            فیصدی نو از ابتدای روز انتخاب‌شده برای مفاد و زیان حساب می‌شود. سهم روزهای پیش، سرمایه، صندوق و گدام تغییر نمی‌کند.
-          </p>
-          <PartnershipDateField label="شروع فیصدی نو" date={partnerDate} onDateChange={setPartnerDate} earliest={earliestChange} />
-          {earliestChange > 0 && <p className="mb-2 text-xs text-slate-600">اولین تاریخ مجاز {fmtDateShort(earliestChange)} است.</p>}
-          <Field label="فیصدی نو *">
-            <input className={inputCls} inputMode="decimal" value={shareStr} onChange={(e) => setShareStr(e.target.value)} />
-          </Field>
-          {error && <p className="mb-2 text-sm font-bold text-red-600">{error}</p>}
-          <PrimaryBtn
-            disabled={partnerDate === null || parseNum(shareStr) <= 0 || parseNum(shareStr) >= 100}
-            onClick={async () => {
-              try {
-                if (partnerDate === null) return
-                await setPartnerShare(action.id, parseNum(shareStr), partnerDate)
-                setAction(null)
-              } catch (e) {
-                setError(e instanceof Error ? e.message : String(e))
-              }
-            }}
-          >
-            ذخیرهٔ فیصدی
-          </PrimaryBtn>
-        </Modal>
+      {editingShare && !accessFlags.readOnly && (
+        <PartnerShareModal partner={editingShare} openFrom={sharePeriodStart} today={today} onClose={() => setAction(null)} />
       )}
 
       {action?.kind === 'capital' && !accessFlags.readOnly && (

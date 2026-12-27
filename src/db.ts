@@ -102,6 +102,13 @@ export interface FixedContract {
   recordedAt: number
 }
 
+export interface ShareChange {
+  from: number
+  previous: number
+  share: number
+  recordedAt: number
+}
+
 export interface Supplier extends Synced {
   /** حساب جدا برای هر قرارداد. balance فقط اثر پرداخت‌هاست، مصرف روزانه از قرارداد محاسبه می‌شود. */
   fixedContract?: FixedContract
@@ -120,7 +127,9 @@ export interface Supplier extends Synced {
   share?: number
   /** شروع سهم شریک در مفاد و مصارف، به تاریخ روز محلی */
   profitShareStart?: number
-  shareHistory?: { from: number; previous: number; share: number; recordedAt: number }[]
+  shareHistory?: ShareChange[]
+  /** تغییراتی که اصلاح از تاریخ پیشین جای آن‌ها را گرفته است. در تقسیم سهم دخیل نیستند. */
+  replacedShareChanges?: (ShareChange & { replacedAt: number })[]
   /** سرمایهٔ این شریک = ارزش جنس گدام (برای مالک) */
   stockCapital?: boolean
   /** سرمایهٔ ثبت‌شدهٔ سال جاری شراکت */

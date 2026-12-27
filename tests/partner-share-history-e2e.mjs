@@ -8,7 +8,7 @@ const errors = []
 page.on('pageerror', error => errors.push(error.message))
 try {
   await page.clock.setFixedTime(new Date(2026, 8, 29, 14, 30))
-  const { start, before } = await page.evaluate(async () => {
+  const { start, before, yesterday } = await page.evaluate(async () => {
     const { db } = await import('/src/db.ts')
     const { addExpense } = await import('/src/lib/ops.ts')
     const { addCalendarDays } = await import('/src/lib/format.ts')
@@ -19,7 +19,7 @@ try {
     for (const [offset, amount] of [[-3, 10000], [-2, 1000], [0, 2000]]) {
       await addExpense({ date: date(offset), categoryName: 'کرایه', type: 'business', amount })
     }
-    return { start: date(-2), before: date(-3) }
+    return { start: date(-2), before: date(-3), yesterday: date(-1) }
   })
   await page.getByRole('navigation').getByRole('button', { name: 'بیشتر', exact: true }).click()
   await page.getByRole('button').filter({ hasText: 'راپورها' }).first().click()
@@ -53,13 +53,51 @@ try {
   await page.getByRole('button', { name: /حساب سال شراکت/ }).click()
   await modal.getByText(/سهم: .{0,3}۵۷۵ ؋/).waitFor()
   await modal.getByRole('button', { name: 'بستن', exact: true }).click()
+  // A custom date before the last rate must explicitly replace that rate.
+  const saveRate = modal.getByRole('button', { name: 'ذخیرهٔ فیصدی' })
+  const confirm = modal.getByRole('checkbox', { name: /جایگزینی تغییرات بعدی/ })
+  await page.getByRole('button', { name: /اصلاح فیصدی سهم.*۲۰/ }).click()
+  await rateChoice.selectOption('custom')
+  await day.selectOption(String(yesterday))
+  await modal.getByLabel(/فیصدی نو \*/).fill('۲۵')
+  await modal.getByText('۱۰۰ ؋ زیان بیشتر', { exact: true }).waitFor()
+  assert.equal(await saveRate.isDisabled(), true)
+  await confirm.check()
+  await saveRate.click()
+  await modal.waitFor({ state: 'hidden' })
+  await page.getByText(/جایگزین شد و دیگر حساب نمی‌شود/).waitFor()
+  await page.getByRole('button', { name: /اصلاح فیصدی سهم.*۲۵/ }).click()
+  await rateChoice.selectOption('start')
+  // Apply the current percentage back to the joining day.
+  await modal.getByText('۶۷۵ ؋ زیان', { exact: true }).waitFor()
+  await modal.getByText('۷۵۰ ؋ زیان', { exact: true }).waitFor()
+  await modal.getByText('۷۵ ؋ زیان بیشتر', { exact: true }).waitFor()
+  assert.equal(await saveRate.isDisabled(), true)
+  await confirm.check()
+  await modal.getByLabel(/فیصدی نو \*/).fill('۲۴')
+  await confirm.waitFor()
+  assert.equal(await confirm.isChecked(), false)
+  await modal.getByLabel(/فیصدی نو \*/).fill('۲۵')
+  await confirm.check()
+  assert.equal(await modal.evaluate(el => el.scrollWidth <= el.clientWidth), true)
+  await saveRate.click()
+  await modal.waitFor({ state: 'hidden' })
+  const stored = await page.evaluate(async () => {
+    const { db } = await import('/src/db.ts')
+    const p = await db.suppliers.filter(s => s.name === 'شریک آزمایشی').first()
+    return { active: p.shareHistory.map(c => [c.from, c.share]), prior: p.replacedShareChanges.map(c => c.share) }
+  })
+  assert.deepEqual(stored, { active: [[start, 25]], prior: [20, 25] })
+  await page.getByRole('button', { name: /حساب سال شراکت/ }).click()
+  await modal.getByText(/سهم: .{0,3}۷۵۰ ؋/).waitFor()
+  await modal.getByRole('button', { name: 'بستن', exact: true }).click()
   await page.getByRole('navigation').getByRole('button', { name: 'خانه', exact: true }).click()
   const card = page.getByRole('article', { name: 'شریک آزمایشی' })
   await card.getByText(/فیصدی فعلی از/).waitFor()
   assert.match(await card.innerText(), /۳٬۰۰۰ ؋/)
-  assert.match(await card.innerText(), /۵۷۵ ؋/)
+  assert.match(await card.innerText(), /۷۵۰ ؋/)
   assert.deepEqual(errors, [])
-  console.log('PASS: Jalali join date, disabled earlier dates, share history, dashboard and settlement')
+  console.log('PASS: Jalali join date, disabled earlier dates, all three rate options, impact, replacement confirmation, audit, dashboard and settlement')
 } finally {
   await app.close()
 }

@@ -128,7 +128,8 @@ import { saleDraftTotal } from '../src/lib/saleDrafts'
 import { kindFigures, per100, salesBuckets, waterfall } from '../src/lib/reportFigures'
 import { ErrorBoundary } from '../src/components/ErrorBoundary'
 import { rebuildCosts } from '../src/lib/costing'
-import { contractCapitalAdjustment, addPartner, startYear, settleYear, listPartners, totalCapital, remainingCapital, setPartnerCapital, setPartnerShare, setYearStart } from '../src/lib/partnership'
+import { contractCapitalAdjustment, addPartner, startYear, settleYear, listPartners, totalCapital, remainingCapital, setPartnerCapital, setPartnerShare, previewPartnerShare, setYearStart } from '../src/lib/partnership'
+import { shareAt } from '../src/lib/shareSchedule'
 import { partnerTradingSummaries, partnershipProfitShares, previewPartnershipProfit } from '../src/lib/partnershipProfit'
 import { getServerConfig, isPasswordRecoveryUrl, passwordRecoveryRedirectUrl } from '../src/lib/supa'
 import { dailyExpenseItems, dailyReminderItems, setShopClosed } from '../src/lib/dailyExpenses'
@@ -4367,6 +4368,97 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       const revised = (await partnerTradingSummaries(await listPartners())).find(r => r.partner.id === partnerId)!
       eq('کرایه با فیصدی هر دوره', revised.rentShare, 780)
       eq('کنترل پیش‌پرداخت', (await runIntegrityCheck()).mismatches.length, 0)
+    }
+  },
+  {
+    name: 'اصلاح فیصدی از روز شراکت یا تاریخ دلخواه با سهم کرایه، مفاد، زیان و تاریخچه',
+    run: async () => {
+      const today = startOfDay()
+      const middle = addCalendarDays(today, -1)
+      const joined = addCalendarDays(today, -2)
+      const opening = addCalendarDays(today, -3)
+      await seedCash(50_000)
+      const variant = await makeVariant({ purchasePrice: 100 })
+      await setOpeningStock(variant, 3)
+      await db.settings.put({ key: 'partnershipStart', value: opening })
+      await db.suppliers.add({ name: 'مالک', balance: 0, kind: 'partner', capital: 50_300, share: 100 })
+      const id = await addPartner({ name: 'نصیر', share: 20, capital: 2000, bringsCash: true, profitShareStart: joined })
+      await createContract({ category: 'کرایهٔ دکان', place: 'دکان الف', payee: 'احمد', start: opening, end: today, total: 400 })
+      await addSale(sell(variant, 1, 1100, { date: joined }))
+      await addExpense({ date: middle, categoryName: 'برق', type: 'business', amount: 400 })
+      await addSale(sell(variant, 1, 2100, { date: today }))
+      await addPartnerWithdrawal('نصیر', 100, '', today)
+      await setPartnerShare(id, 30, 'today')
+      const partner = async () => (await db.suppliers.get(id))!
+      const original = await partner()
+      const cash = await cashBalance()
+      const movements = await db.cashMovements.count()
+      const preview = await previewPartnerShare(id, 25, middle)
+      eq('روز اول ۱۸۰، روز زیان منفی ۱۰۰، امروز ۵۷۰', preview.before.net, 650)
+      eq('تنها دو روز آخر با فیصدی نو', preview.after.net, 530)
+      eq('تفاوت مفاد خالص', preview.difference, -120)
+      eq('کرایه بعد از تغییر', preview.after.rent, 70)
+      eq('سهم برق', preview.after.other, 100)
+      eq('پیش‌نمایش حساب را تغییر نداد', (await partner()).share!, 30)
+      await throws('بدون تأیید تغییر بعدی حذف نشود', () => setPartnerShare(id, 25, middle))
+      await throws('تأیید برای فیصدی دیگر معتبر نیست', () => setPartnerShare(id, 26, middle, preview.token))
+      await setPartnerShare(id, 25, middle, preview.token)
+      const edited = await partner()
+      eq('سهم روز پیوستن محفوظ', shareAt(edited, joined), 20)
+      eq('سهم از روز دلخواه', shareAt(edited, middle), 25)
+      eq('فیصدی بعدی دوباره اجرا نشود', shareAt(edited, today), 25)
+      eq('رد تغییر قبلی', edited.replacedShareChanges![0].share, 30)
+      const initial = await previewPartnerShare(id, 25, 'start')
+      eq('از روز شریک‌شدن', initial.from, joined)
+      eq('اصلاح حتی با فیصدی فعلی', initial.after.net, 575)
+      await setPartnerShare(id, 25, 'start', initial.token)
+      const mate = await partner()
+      eq('پیش از روز شراکت سهم ندارد', shareAt(mate, joined - 1), 0)
+      eq('کرایه از روز پیوستن', initial.after.rent, 75)
+      eq('هر دو تغییر بعدی محفوظ', mate.replacedShareChanges!.length, 2)
+      eq('سرمایه محفوظ', mate.capital!, original.capital!)
+      eq('صندوق محفوظ', await cashBalance(), cash)
+      eq('برداشت تازه ندارد', await db.cashMovements.count(), movements)
+      eq('گدام محفوظ', await stockOf(variant), 1)
+      const partners = await listPartners()
+      const index = partners.findIndex(p => p.id === id)
+      eq('پیش‌نمایش و خانه یکسان', (await partnerTradingSummaries(partners))[index].share!, initial.after.net)
+      eq('پیش‌نمایش و بستن سال یکسان', (await partnershipProfitShares(partners, 2200, opening))[index], initial.after.net)
+      const unchanged = await previewPartnerShare(id, 25, middle)
+      is('فیصدی تکراری نیاز به تغییر ندارد', unchanged.changed, false)
+      eq('پیش‌نمایش بدون تغییر', unchanged.difference, 0)
+      const stale = await previewPartnerShare(id, 35, 'today')
+      await addExpense({ date: today, categoryName: 'انترنت', type: 'business', amount: 500 })
+      await throws('بعد از تغییر مصارف پیش‌نمایش تازه لازم است', () => setPartnerShare(id, 35, 'today', stale.token))
+      eq('فیصدی محفوظ', (await partner()).share!, 25)
+      eq('حساب‌ها سالم', (await runIntegrityCheck()).mismatches.length, 0)
+    }
+  },
+  {
+    name: 'اصلاح سهم از آغاز، محفوظ ماندن سال بسته و بررسی فیصدی دیگران در روزهای گذشته',
+    run: async () => {
+      const today = startOfDay()
+      const joined = addCalendarDays(today, -8)
+      const yesterday = addCalendarDays(today, -1)
+      const cutoff = yesterday + 5000
+      const a = await addPartner({ name: 'اول', capital: 1000, share: 15, bringsCash: true, profitShareStart: joined })
+      const b = await addPartner({ name: 'دوم', capital: 1000, share: 70, bringsCash: true, profitShareStart: joined })
+      await setPartnerShare(a, 20, addCalendarDays(today, -4))
+      await setPartnerShare(b, 10, today)
+      await db.settings.put({ key: 'partnershipClosedThrough', value: cutoff })
+      await db.settings.put({ key: 'partnershipStart', value: cutoff + 1 })
+      await throws('فیصدی روز گذشته با شریک دیگر جا ندارد', () => previewPartnerShare(a, 30, 'start'))
+      await throws('تاریخ بسته', () => previewPartnerShare(a, 23, joined))
+      await throws('تاریخ آینده', () => previewPartnerShare(a, 23, addCalendarDays(today, 1)))
+      const plan = await previewPartnerShare(a, 25, 'start')
+      eq('آغاز از بخش باز روز', plan.from, cutoff + 1)
+      await setPartnerShare(a, 25, 'start', plan.token)
+      const updated = (await db.suppliers.get(a))!
+      eq('روز شریک شدن در سال بسته', shareAt(updated, joined), 15)
+      eq('سهم پیش از بسته‌شدن', shareAt(updated, cutoff - 1), 20)
+      eq('سهم بخش باز', shareAt(updated, cutoff + 1), 25)
+      const legacy = await db.suppliers.add({ name: 'شریک قبلی', balance: 0, kind: 'partner', share: 50 })
+      eq('بدون تاریخ جدا از آغاز سال باز', (await previewPartnerShare(legacy!, 40, 'start')).from, cutoff + 1)
     }
   },
   {
