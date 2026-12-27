@@ -103,8 +103,37 @@ function profitForPeriod(records: ProfitInput, from: number, until: number) {
   })
 }
 
+function legacyAt(partners: Supplier[], date: number) {
+  return partners.map(p => p.profitShareStart === undefined ? shareAt(p, date) : 0)
+}
+
+function weightsAt(partners: Supplier[], start: number, legacyStart: number) {
+  const datedWeights = partners.map(p => p.profitShareStart !== undefined ? shareAt(p, start) : 0)
+  const legacyWeights = legacyAt(partners, start)
+  const legacyTotal = legacyWeights.reduce((sum, share) => sum + share, 0)
+  const available = Math.max(0, 100 - datedWeights.reduce((sum, share) => sum + share, 0))
+  const scale = start < legacyStart ? 0 : legacyTotal > available ? available / legacyTotal : 1
+  return datedWeights.map((weight, index) => weight + legacyWeights[index] * scale)
+}
+
+/** Read-only daily allocation. Keep the closed portion of a settlement day out of the new period. */
+export function dailyPartnerShares(partners: Supplier[], records: ProfitInput, day: number, openFrom: number) {
+  const from = Math.max(day, openFrom)
+  const until = addCalendarDays(day, 1)
+  if (!partners.length || from >= until) return []
+  const { shares, tradingProfit } = tradingShares(partners, records, from, until, from)
+  const rates = weightsAt(partners, until - 1, from)
+  const changed = shareBoundaries(partners).some(date => date > from && date < until)
+  const rows = partners.map((partner, index) => ({
+    name: partner.name, rate: changed ? undefined : rates[index], amount: shares[index]
+  })).filter((_, index) => rates[index] > 0 || shares[index] !== 0)
+  const remainder = tradingProfit - shares.reduce((sum, n) => sum + n, 0)
+  const rate = Math.max(0, 100 - rates.reduce((sum, n) => sum + n, 0))
+  if (remainder || rate > 1e-9) rows.push({ name: 'باقی سهم مالک', rate: changed ? undefined : rate, amount: remainder })
+  return rows
+}
+
 function tradingShares(partners: Supplier[], records: ProfitInput, from: number, until: number, legacyStart: number) {
-  const legacyAt = (date: number) => partners.map(p => p.profitShareStart === undefined ? shareAt(p, date) : 0)
   const dates = [legacyStart, ...shareBoundaries(partners)]
   const boundaries = [...new Set([from, ...dates.filter(date => date > from && date < until), until])].sort((a, b) => a - b)
   const shares = partners.map(() => 0)
@@ -117,12 +146,7 @@ function tradingShares(partners: Supplier[], records: ProfitInput, from: number,
     const { netProfit, businessExpenses } = profitForPeriod(records, start, end)
     const net = afn(netProfit)
     tradingProfit += net
-    const datedWeights = partners.map(p => p.profitShareStart !== undefined ? shareAt(p, start) : 0)
-    const legacyWeights = legacyAt(start)
-    const legacyTotal = legacyWeights.reduce((sum, share) => sum + share, 0)
-    const available = Math.max(0, 100 - datedWeights.reduce((sum, share) => sum + share, 0))
-    const scale = start < legacyStart ? 0 : legacyTotal > available ? available / legacyTotal : 1
-    const weights = datedWeights.map((weight, index) => weight + legacyWeights[index] * scale)
+    const weights = weightsAt(partners, start, legacyStart)
     // Informational only. The net above already includes all business expenses.
     const rent = records.expenses.reduce((sum, row) =>
       row.date >= start && row.date < end && 'contractId' in row && rentCategories.includes(row.categoryName)
@@ -135,7 +159,7 @@ function tradingShares(partners: Supplier[], records: ProfitInput, from: number,
       otherExpenseShares[index] += otherParts[index]
     })
   }
-  return { shares, rentShares, otherExpenseShares, tradingProfit, legacyWeights: legacyAt(until - 1) }
+  return { shares, rentShares, otherExpenseShares, tradingProfit, legacyWeights: legacyAt(partners, until - 1) }
 }
 
 function split(profit: number, weights: number[]): number[] {

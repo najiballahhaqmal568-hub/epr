@@ -36,13 +36,13 @@ try {
   // 1) Today's sales: total and profit steps. Profit = (1,800 + 1,500) − (1,000 + 1,000) − 100 = 1,200.
   const card = page.getByRole('button', { name: /فروش امروز .* از کجا آمد/ })
   await card.getByText('۳٬۲۰۰ ؋', { exact: true }).waitFor()
-  assert.match(await card.innerText(), /۳٬۲۰۰ ؋[\s\S]*مفاد: ۱٬۲۰۰ ؋/)
+  assert.match(await card.innerText(), /۳٬۲۰۰ ؋[\s\S]*مفاد خالص امروز\s*۱٬۲۰۰ ؋/)
   await card.click()
   const sales = page.getByRole('dialog', { name: 'فروش امروز از کجا آمد' })
   assert.match(await sales.innerText(), /مجموع: ۳٬۲۰۰ ؋ — ۲ فروش/)
   assert.match(await sales.innerText(), /قرض ۱٬۰۰۰ ؋/)
   const profit = await sales.getByRole('region', { name: 'مفاد امروز' }).innerText()
-  assert.match(profit, /قیمت فروش اجناس\s*۳٬۳۰۰ ؋[\s\S]*−۲٬۰۰۰ ؋[\s\S]*تخفیف\s*−۱۰۰ ؋[\s\S]*مفاد\s*۱٬۲۰۰ ؋/)
+  assert.match(profit, /قیمت فروش اجناس\s*۳٬۳۰۰ ؋[\s\S]*−۲٬۰۰۰ ؋[\s\S]*تخفیف\s*−۱۰۰ ؋[\s\S]*مفاد فروش پیش از مصارف\s*۱٬۲۰۰ ؋[\s\S]*مفاد خالص امروز\s*۱٬۲۰۰ ؋/)
   await page.screenshot({ path: `${shots}/sales-390.png`, fullPage: true })
   await page.keyboard.press('Escape')
 

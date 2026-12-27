@@ -80,7 +80,7 @@ try {
   assert.match(stripText, /۱۲٬۰۰۰ ؋/)
   assert.match(stripText, /جوړه ۴/)
   assert.match(stripText, /نقد فروش ۷٬۰۰۰ ؋/)
-  assert.match(stripText, /مفاد: ۸٬۰۰۰ ؋/) // today's profit: 4 pairs × 2,000
+  assert.match(stripText, /مفاد خالص امروز\s*۸٬۰۰۰ ؋/) // today's profit: 4 pairs × 2,000
 
   await assertReadableInAllModes('month card')
 

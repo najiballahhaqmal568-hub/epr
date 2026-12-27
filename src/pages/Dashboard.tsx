@@ -2,25 +2,23 @@ import { balanceToday, expensesForPeriod } from '../lib/fixedExpenses'
 import { useAccountingDay } from '../lib/useAccountingDay'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { accessFlags, db, type Customer, type Sale, type Variant } from '../db'
+import { accessFlags, db, type Customer } from '../db'
 import { netWorth } from '../lib/networth'
 import { addCalendarDays, fmtDayLabel, fmtMoney, fmtNum, startOfMonth, startOfYear } from '../lib/format'
-import { daysLeftInMonth, expenseAlert, profitSummary } from '../lib/profit'
+import { confirmedSales, daysLeftInMonth, expenseAlert, profitSummary } from '../lib/profit'
 import MonthProfitModal from './dashboard/MonthProfitModal'
 import DailyCloseModal from './dashboard/DailyCloseModal'
 import { reorderProducts } from '../lib/reorder'
 import { syncNow, useSyncStatus } from '../lib/sync'
 import { syncStatusLabel } from '../lib/syncStatusLabel'
 import DirectTradeWarning, { useDirectTradeReview } from '../components/DirectTradeWarning'
-import { commercialSaleLines } from '../lib/commercialLines'
 import { summarizeSales } from '../lib/salesFigures'
-import { returnProfit } from '../lib/returns'
 import { Icon, type IconName } from '../components/Icon'
 import { RollingNumber } from '../components/RollingNumber'
 import { celebrate } from '../lib/motion'
 import CustomerGoodsReceiptWarning, { useCustomerGoodsReceiptReview } from '../components/CustomerGoodsReceiptWarning'
 import ExplainModal, { type ExplainKind } from './dashboard/ExplainModal'
-import TodaySalesModal from './dashboard/TodaySalesModal'
+import TodaySalesModal, { TodayNet } from './dashboard/TodaySalesModal'
 import FirstDayGuide from './dashboard/FirstDayGuide'
 import HomeHero, { TimePrompt, type HeroState } from './dashboard/HomeHero'
 import PartnerProfitDetails from './dashboard/PartnerProfitDetails'
@@ -79,14 +77,6 @@ export default function Dashboard({
   const dayStart = useAccountingDay()
   const directReview = useDirectTradeReview()
   const receiptReview = useCustomerGoodsReceiptReview()
-  const sales = useLiveQuery(
-    () => db.sales.where('date').aboveOrEqual(dayStart).filter((row) => !row.deleted).toArray(),
-    [dayStart]
-  )
-  const returns = useLiveQuery(
-    () => db.returns.where('date').aboveOrEqual(dayStart).filter((row) => !row.deleted && row.kind === 'customer').toArray(),
-    [dayStart]
-  )
   const variants = useLiveQuery(() => db.variants.filter((row) => !row.deleted).toArray(), [])
   const products = useLiveQuery(() => db.products.filter((row) => !row.deleted).toArray(), [])
   const customers = useLiveQuery(() => db.customers.filter((row) => !row.deleted).toArray(), [])
@@ -95,10 +85,10 @@ export default function Dashboard({
   const countedToday = useLiveQuery(() => db.reconciliations.where('date').aboveOrEqual(dayStart).filter((row) => !row.deleted).count(), [dayStart])
   const worth = useLiveQuery(() => netWorth(), [dayStart])
   // مفاد خالص این ماه و همین وقت ماه گذشته — همان فورمول راپورها (lib/profit.ts)
-  const monthStart = startOfMonth()
+  const monthStart = startOfMonth(dayStart)
   const prevStart = startOfMonth(monthStart - 1)
   // امسال = از ۱ حمل تا امروز — همان مرز «امسال» در راپورها، پس هر دو یک عدد نشان می‌دهند
-  const yearStart = startOfYear()
+  const yearStart = startOfYear(dayStart)
   const loadFrom = Math.min(prevStart, yearStart)
   const month = useLiveQuery(async () => {
     const [sales, returns, expenses] = await Promise.all([
@@ -106,35 +96,17 @@ export default function Dashboard({
       db.returns.where('date').aboveOrEqual(loadFrom).toArray(),
       expensesForPeriod(loadFrom, Number.MAX_SAFE_INTEGER)
     ])
-    return { sales, returns, expenses }
+    return { sales, returns, expenses, dayStart }
   }, [loadFrom, dayStart])
 
-  const variantMap = new Map<number, Variant>()
-  variants?.forEach((variant) => variantMap.set(variant.id!, variant))
-  const costOf = (line: { variantId?: number; unitCost?: number }) =>
-    line.unitCost ?? (line.variantId === undefined ? 0 : variantMap.get(line.variantId)?.purchasePrice) ?? 0
-  const grossProfit = (list: Sale[]) =>
-    list.reduce(
-      (sum, sale) =>
-        sum + commercialSaleLines(sale).reduce((lineSum, line) => lineSum + (line.unitPrice - costOf(line)) * line.qty, 0) - (sale.discount ?? 0),
-      0
-    )
-  const returnedProfit = (returns ?? []).reduce((sum, row) => sum + returnProfit(row), 0)
-
-  const todaySales = (sales ?? []).filter(sale => (!sale.directTrade || directReview.readyTradeUuids.has(sale.directTrade.uuid)) && (!sale.goodsReceiptChild || receiptReview.readyReceiptUuids.has(sale.goodsReceiptChild.receiptUuid)))
-  const todayTotal = todaySales.reduce((sum, row) => sum + row.total, 0)
-  const { cash: todayCash, pairs: todayPairs } = summarizeSales(todaySales)
-  const todayProfit = grossProfit(todaySales) - returnedProfit
-  // Same numbers as todayProfit, split into steps for «از کجا آمد».
-  const goodsValue = todaySales.reduce((sum, sale) => sum + commercialSaleLines(sale).reduce((s, line) => s + line.unitPrice * line.qty, 0), 0)
-  const goodsCost = todaySales.reduce((sum, sale) => sum + commercialSaleLines(sale).reduce((s, line) => s + costOf(line) * line.qty, 0), 0)
-  const discounts = todaySales.reduce((sum, sale) => sum + (sale.discount ?? 0), 0)
   const [explain, setExplain] = useState<ExplainKind | 'sales' | 'month' | null>(null)
   const [closingDay, setClosingDay] = useState<number | null>(null)
   const [picking, setPicking] = useState(false)
   const [receiving, setReceiving] = useState<Customer | null>(null)
   // تنظیمات همین دستگاه: آخرین روز بسته‌شده، هدف مفاد ماهانه و «بعداً»ی کارت صبح
   const prefs = useLiveQuery(async () => ({
+    openFrom: Math.max(Number((await db.settings.get('partnershipStart'))?.value ?? 0),
+      Number((await db.settings.get('partnershipClosedThrough'))?.value ?? 0)),
     dayClosed: Number((await db.settings.get('dayClosed'))?.value ?? 0),
     target: Number((await db.settings.get('monthlyProfitTarget'))?.value ?? 0),
     celebrated: Number((await db.settings.get('targetCelebrated'))?.value ?? 0),
@@ -143,10 +115,15 @@ export default function Dashboard({
   const nowTs = Date.now()
   const prevEnd = Math.min(monthStart, prevStart + (nowTs - monthStart))
   const within = <T extends { date: number }>(rows: T[] | undefined, from: number, to: number) => (rows ?? []).filter(r => r.date >= from && r.date < to)
-  const summaryFor = (from: number, to: number) => profitSummary({
+  const recordsFor = (from: number, to: number) => ({
     sales: within(month?.sales, from, to), returns: within(month?.returns, from, to), expenses: within(month?.expenses, from, to),
     variants: variants ?? [], readyTradeUuids: directReview.readyTradeUuids, readyReceiptUuids: receiptReview.readyReceiptUuids
   })
+  const today = recordsFor(dayStart, addCalendarDays(dayStart, 1))
+  const todaySales = confirmedSales(today.sales, today.readyTradeUuids, today.readyReceiptUuids)
+  const { total: todayTotal, cash: todayCash, pairs: todayPairs } = summarizeSales(todaySales)
+  const todaySummary = !isStaff && month?.dayStart === dayStart && variants ? profitSummary(today) : undefined
+  const summaryFor = (from: number, to: number) => profitSummary(recordsFor(from, to))
   const thisMonth = summaryFor(monthStart, Number.MAX_SAFE_INTEGER)
   const thisYear = summaryFor(yearStart, Number.MAX_SAFE_INTEGER)
   const lastMonthSoFar = summaryFor(prevStart, prevEnd)
@@ -262,7 +239,7 @@ export default function Dashboard({
             <h2 className="text-lg font-bold text-slate-800">امروز تا حالا</h2>
             {yesterdayPending && canAct && <button type="button" onClick={() => setClosingDay(closeDay)} className="min-h-[44px] px-1 text-sm font-bold text-[var(--action)]">خلاصهٔ دیروز را ببینید ‹</button>}
           </div>
-          <button type="button" aria-label={`فروش امروز ${fmtMoney(todayTotal)} — از کجا آمد`} onClick={() => setExplain('sales')} className="surface explain-card grid w-full grid-cols-3 p-4 text-right">
+          <button type="button" aria-label={`فروش امروز ${fmtMoney(todayTotal)} — از کجا آمد`} aria-describedby="today-net" onClick={() => setExplain('sales')} className="surface explain-card grid w-full grid-cols-3 p-4 text-right">
             <span className="flex flex-col gap-0.5 border-l border-slate-200 pl-2.5">
               <span className="text-[0.8125rem] text-slate-500">فروش</span>
               <span className="text-[1.0625rem] font-extrabold text-slate-900"><RollingNumber value={todayTotal} /></span>
@@ -275,12 +252,20 @@ export default function Dashboard({
               <span className="text-[0.8125rem] text-slate-500">نقد فروش</span>
               <span className="text-[1.0625rem] font-extrabold text-teal-700"><RollingNumber value={todayCash} /></span>
             </span>
-            <span className="col-span-3 mt-3 border-t border-slate-200 pt-2 text-sm text-slate-600">مفاد: {fmtMoney(todayProfit)}</span>
+            <span id="today-net" className="col-span-3 mt-3 border-t border-[var(--border-subtle)] pt-3">
+              {todaySummary ? <>
+                <TodayNet value={todaySummary.netProfit} />
+                <span className="mt-1 flex flex-wrap justify-between gap-1 text-xs text-[var(--text-secondary)]">
+                  <span>مصارف تجارت با کرایه · {fmtMoney(todaySummary.businessExpenses)}</span>
+                  <span className="font-bold text-[var(--action)]">جزئیات ‹</span>
+                </span>
+              </> : <span role="status">در حال حساب مفاد امروز…</span>}
+            </span>
           </button>
         </section>
       )}
 
-      {sales !== undefined && variants !== undefined && sales.length === 0 && variants.length === 0 && (
+      {month !== undefined && variants !== undefined && todaySales.length === 0 && variants.length === 0 && (
         <div className="surface mb-4 p-4 text-sm text-slate-600">
           <p className="mb-2 font-bold text-slate-800">برای شروع فروشگاه:</p>
           <p>۱. اجناس و قیمت‌ها را در گدام ثبت کنید.</p>
@@ -311,7 +296,7 @@ export default function Dashboard({
       {picking && <ReceivePicker onClose={() => setPicking(false)} onPick={(c) => { setPicking(false); setReceiving(c) }} />}
       {receiving && <CustomerDetail customer={receiving} startPay onClose={() => setReceiving(null)} />}
       {explain === 'sales' && <TodaySalesModal sales={todaySales} isStaff={isStaff} goTo={goTo} onClose={() => setExplain(null)}
-        parts={{ goods: goodsValue, cost: goodsCost, discount: discounts, returned: returnedProfit, profit: todayProfit }} />}
+        summary={todaySummary} records={today} day={dayStart} partners={partners} openFrom={prefs?.openFrom} />}
       {explain === 'month' && <MonthProfitModal current={thisMonth} previous={lastMonthSoFar} from={monthStart} goTo={goTo} onClose={() => setExplain(null)}
         target={target} onTarget={value => void db.settings.put({ key: 'monthlyProfitTarget', value })} />}
       {closingDay !== null && <DailyCloseModal day={closingDay} readyTradeUuids={directReview.readyTradeUuids} readyReceiptUuids={receiptReview.readyReceiptUuids}
