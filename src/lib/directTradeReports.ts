@@ -32,12 +32,22 @@ export interface DirectPeriodSummary {
  * Negative customer documents (previous debt, freight debt, till shortage charged to a person) raise the
  * debt — they are not money collected, so they are left out.
  */
+export function isCustomerCashReceipt(p: Payment): boolean {
+  return p.partyType === 'customer' && !p.deleted && p.amount > 0 && !p.directPayment && !p.goodsReceipt &&
+    !p.shipping && !p.correctedByUuid && (p.via === undefined || p.via === 'cash')
+}
+
+export function isCustomerGoodsReceipt(p: Payment, ready: ReadonlySet<string>): boolean {
+  return p.partyType === 'customer' && !p.deleted && !p.correctedByUuid &&
+    p.goodsReceipt?.status === 'active' && ready.has(p.goodsReceipt.receiptUuid)
+}
+
 export function ordinaryCustomerCollections(payments: Payment[]): number {
-  return payments.filter(payment => payment.partyType === 'customer' && !payment.deleted && payment.amount > 0 && !payment.directPayment && !payment.goodsReceipt).reduce((sum, payment) => sum + payment.amount, 0)
+  return payments.filter(isCustomerCashReceipt).reduce((sum, payment) => sum + payment.amount, 0)
 }
 
 export function customerGoodsReceiptSettlements(payments: Payment[], readyReceiptUuids: ReadonlySet<string>): number {
-  return payments.filter(payment => !payment.deleted && payment.partyType === 'customer' && payment.goodsReceipt?.status === 'active' && readyReceiptUuids.has(payment.goodsReceipt.receiptUuid)).reduce((sum, payment) => sum + payment.amount, 0)
+  return payments.filter(p => isCustomerGoodsReceipt(p, readyReceiptUuids)).reduce((sum, payment) => sum + payment.amount, 0)
 }
 
 export function directPeriodSummary(states: DirectTradeState[], from: number, to: number): DirectPeriodSummary {

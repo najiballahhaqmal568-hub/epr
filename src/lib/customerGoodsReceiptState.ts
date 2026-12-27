@@ -1,4 +1,4 @@
-import { accessFlags, db, type Adjustment, type CashMovement, type Payment, type Sale } from '../db'
+import { accessFlags, db, type Adjustment, type CashMovement, type Customer, type Product, type SyncStateRow, type Variant, type Payment, type Sale } from '../db'
 import { boxOf } from './financialPosting'
 import { receiptCanonical, receiptStableUuid, receiptTotals, RECEIPT_UUID, type CustomerGoodsReceiptState, type CustomerGoodsReceiptTotals } from './customerGoodsReceiptTypes'
 export type { CustomerGoodsReceiptState } from './customerGoodsReceiptTypes'
@@ -96,6 +96,27 @@ export async function loadCustomerGoodsReceipt(receiptUuid: string): Promise<Cus
     db.payments.toArray(), db.adjustments.toArray(), db.sales.toArray(), db.cashMovements.toArray(), db.customers.toArray(), db.variants.toArray(), db.products.toArray(), db.purchases.toArray(), db.returns.toArray(), customerGoodsReceiptFeatureEnabled(),
     db.syncState.filter(row => row.key.startsWith('goodsReceiptConflict:')).toArray()
   ])
+  const { base, issues, status } = reviewCustomerGoodsReceipt(receiptUuid, {
+    payments, adjustments, sales, cashMovements, customers, variants, products, syncConflicts
+  })
+  const writeBlockReasons = [...issues]
+  if (!featureEnabled) writeBlockReasons.push('ابتدا سازگاری نسخهٔ همهٔ دستگاه‌ها را تأیید کنید.')
+  if (accessFlags.readOnly) writeBlockReasons.push('حساب شما فقط اجازهٔ مشاهده دارد.')
+  if (status === 'cancelled') writeBlockReasons.push('این دریافت قبلاً باطل شده است.')
+  // Conservative snapshot: changes to dependencies or party balances invalidate previews.
+  const token = receiptStableUuid(receiptCanonical({ receiptUuid, payments, adjustments, sales, cashMovements, customers, variants, products, purchases, returns, featureEnabled, readOnly: accessFlags.readOnly }))
+  return { ...base, receiptUuid, status, issues, featureEnabled, writeBlockReasons, token }
+}
+
+// Reports check all receipts against one snapshot. Only a write preview needs
+// the full mutation token, purchases and returns.
+export function reviewCustomerGoodsReceipt(receiptUuid: string, rows: CustomerGoodsReceiptRows & {
+  customers: Customer[]
+  variants: Variant[]
+  products: Product[]
+  syncConflicts: SyncStateRow[]
+}) {
+  const { payments, adjustments, sales, cashMovements, customers, variants, products, syncConflicts } = rows
   const base = validateCustomerGoodsReceiptRows(receiptUuid, { payments, adjustments, sales, cashMovements })
   const meta = base.payment?.goodsReceipt
   const issues = [...base.issues]
@@ -141,12 +162,6 @@ export async function loadCustomerGoodsReceipt(receiptUuid: string): Promise<Cus
     if (successors.length > 1 || (successors.length && meta.correctedByUuid !== successors[0].uuid) || (meta.correctedByUuid && !successors.some(p => p.uuid === meta.correctedByUuid))) issues.push('پیوند اصلاح دریافت کامل یا یکتا نیست.')
     if (meta.correctionOfUuid && !payments.some(p => p.uuid === meta.correctionOfUuid && p.goodsReceipt?.correctedByUuid === receiptUuid && p.deleted)) issues.push('سند قبلی اصلاح دریافت هنوز هماهنگ نیست.')
   }
-  const status = issues.length > base.issues.length ? 'conflict' : base.status
-  const writeBlockReasons = [...issues]
-  if (!featureEnabled) writeBlockReasons.push('ابتدا سازگاری نسخهٔ همهٔ دستگاه‌ها را تأیید کنید.')
-  if (accessFlags.readOnly) writeBlockReasons.push('حساب شما فقط اجازهٔ مشاهده دارد.')
-  if (status === 'cancelled') writeBlockReasons.push('این دریافت قبلاً باطل شده است.')
-  // Conservative snapshot: changes to dependencies or party balances invalidate previews.
-  const token = receiptStableUuid(receiptCanonical({ receiptUuid, payments, adjustments, sales, cashMovements, customers, variants, products, purchases, returns, featureEnabled, readOnly: accessFlags.readOnly }))
-  return { ...base, receiptUuid, status, issues, featureEnabled, writeBlockReasons, token }
+  const status: CustomerGoodsReceiptState['status'] = issues.length > base.issues.length ? 'conflict' : base.status
+  return { base, issues, status }
 }

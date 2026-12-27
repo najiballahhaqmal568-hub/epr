@@ -1,3 +1,4 @@
+import CollectionsReport from './CollectionsReport'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, accessFlags, type Customer, type Payment } from '../../db'
@@ -92,6 +93,7 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
         )}
       </div>
 
+      <CollectionsReport customer={c} />
       {pages.some((p) => p.page) && (
         <details className="mb-3 rounded-xl border border-slate-200 bg-white p-3">
           <summary className="cursor-pointer text-sm font-bold text-slate-700">📖 دیدن قرض هر صفحهٔ دفتر</summary>

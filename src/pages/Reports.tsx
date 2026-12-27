@@ -1,3 +1,4 @@
+import CollectionsReport from './customers/CollectionsReport'
 import { expensesForPeriod } from '../lib/fixedExpenses'
 import { useAccountingDay } from '../lib/useAccountingDay'
 import { useState } from 'react'
@@ -208,6 +209,7 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
           />
         : <Skeleton rows={5} label="در حال آماده کردن راپور…" />}
 
+      <CollectionsReport />
       <div className="mb-2 flex items-center justify-between">
         <p className="font-bold text-slate-800">مهم‌ترین نتیجه‌ها</p>
       </div>

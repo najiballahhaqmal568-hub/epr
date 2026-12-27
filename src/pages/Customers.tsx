@@ -1,3 +1,4 @@
+import CollectionsReport from './customers/CollectionsReport'
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Customer } from '../db'
@@ -153,6 +154,7 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
         <div><h1>مشتریان</h1><p>دفتر پرچون و عمده، خانواده‌ها و صفحهٔ دفتر</p></div>
         {onBack && <button onClick={onBack} className="customers-back" aria-label="برگشت">برگشت</button>}
       </div>
+      <CollectionsReport />
       <div className="segmented mb-4" role="group" aria-label="دفتر مشتریان">
         <button onClick={() => setView('retail')} aria-pressed={view === 'retail'}>دفتر پرچون</button>
         <button onClick={() => setView('wholesale')} aria-pressed={view === 'wholesale'}>دفتر عمده</button>

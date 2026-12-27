@@ -34,6 +34,7 @@ try {
     const { db, accessFlags } = await import('/src/db.ts')
     const ops = await import('/src/lib/ops.ts')
     const { cashBalance } = ops
+    const { readCollections } = await import('/src/lib/customerCollections.ts')
     const { applyRebuiltCosts } = await import('/src/lib/costing.ts')
     const { commercialSaleLines } = await import('/src/lib/commercialLines.ts')
     const rejected = async (work, name) => { let failed = false; try { await work() } catch { failed = true }; eq(failed, true, name) }
@@ -62,6 +63,7 @@ try {
     const next = { ...input, receiptUuid: uuid(), lines: [{ ...input.lines[0], qty: 3 }] }
     const corrected = await receipt.correctCustomerGoodsReceipt(input.receiptUuid, next, preview.token, 'quantity correction')
     eq(corrected.status, 'ready', 'corrected ready')
+    eq((await readCollections(Date.now(), sourceId)).all.goods, 3000, 'monthly collections count only the corrected value')
     eq((await db.customers.get(sourceId)).balance, 7000, 'corrected debt')
     eq((await db.variants.toArray()).reduce((n, v) => n + v.stockQty, 0), 3, 'corrected net stock')
     eq((await receipt.loadCustomerGoodsReceipt(input.receiptUuid)).status, 'cancelled', 'original audit retained')
@@ -71,6 +73,7 @@ try {
     await receipt.cancelCustomerGoodsReceipt(next.receiptUuid, cancel.token, 'wrong receipt')
     await receipt.cancelCustomerGoodsReceipt(next.receiptUuid, cancel.token, 'wrong receipt')
     eq((await db.customers.get(sourceId)).balance, 10000, 'cancel restores source debt once')
+    eq((await readCollections(Date.now())).all.total, 0, 'cancelled receipts excluded from collections')
     eq((await db.variants.toArray()).reduce((n, v) => n + v.stockQty, 0), 0, 'cancel restores stock once')
     const buyerId = await db.customers.add({ uuid: uuid(), name: 'buyer', type: 'wholesale', balance: 0 })
     const supplierId = await db.suppliers.add({ uuid: uuid(), name: 'former owner', balance: 9000 })
@@ -86,6 +89,7 @@ try {
     eq(sold.totals.profit, 600, 'onward profit')
     const reports = await import('/src/lib/directTradeReports.ts')
     eq(reports.ordinaryCustomerCollections([sold.payment]), 0, 'goods receipt excluded from ordinary cash collections')
+    eq((await readCollections(Date.now())).all, { cash: 0, goods: 2000, total: 2000 }, 'onward sale proceeds not counted twice')
     const incompletePayment = { ...sold.payment, id: undefined, uuid: uuid(), amount: 700, goodsReceipt: { ...sold.payment.goodsReceipt, receiptUuid: uuid() } }
     const conflictPayment = { ...sold.payment, id: undefined, uuid: uuid(), amount: 900, goodsReceipt: { ...sold.payment.goodsReceipt, receiptUuid: uuid() } }
     eq(reports.customerGoodsReceiptSettlements([incompletePayment], new Set()), 0, 'incomplete receipt excluded from noncash settlement')

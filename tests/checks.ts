@@ -117,6 +117,7 @@ import { fmtClock, fmtDayLabel, parseNum, pageOrder, familyPages, jalaliDatePart
 import { periodBounds } from '../src/lib/period'
 import { keypadPress, quickCashOptions } from '../src/lib/quickCash'
 import { overpaidSales } from '../src/lib/overpaid'
+import { summarizeCollections } from '../src/lib/customerCollections'
 import { ordinaryCustomerCollections } from '../src/lib/directTradeReports'
 import { documentHistory, paymentHistory, saleHistory } from '../src/lib/docHistory'
 import { firstDayDone, firstDaySteps } from '../src/lib/firstDay'
@@ -658,6 +659,44 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       await throws('فروش با کسر جوړه رد می‌شود', () => addSale(sell(vId, 1.5, 900)))
       await throws('فروش با تعداد صفر یا منفی رد می‌شود', () => addSale(sell(vId, -1, 900)))
       eq('موجودی باز هم دست نخورد', await stockOf(vId), 4)
+    }
+  },
+  {
+    name: 'جمله رسید مشتریان — تفکیک نقد و کفش، حوت و حمل، حساب شخصی و سندهای ردشده',
+    run: async () => {
+      const day = new Date(2026, 2, 21).getTime()
+      const p = (amount: number, extra: object = {}) => ({
+        partyType: 'customer', partyId: 1, partyName: 'داوود', date: day, amount, ...extra
+      }) as Payment
+      const shoe = (receiptUuid: string) => ({ via: 'goods', goodsReceipt: { status: 'active', receiptUuid } })
+      const payments = [
+        p(50, { date: day - 1 }), p(120, { via: 'cash', date: day + 100 }), p(320, shoe('ready')),
+        p(20, { partyId: 2, partyName: 'داوود' }), p(100, { date: addCalendarDays(day, 1) }),
+        p(1000, { partyType: 'supplier' }), p(-100), p(500, { via: 'opening' }),
+        p(500, { shipping: {} }), p(500, { directPayment: { route: 'customerCash' } }),
+        p(500, { directPayment: { route: 'customerToSupplier' } }), p(500, { deleted: true }),
+        p(500, { correctedByUuid: 'changed' }), p(500, shoe('incomplete')),
+        p(500, { ...shoe('cancelled'), deleted: true })
+      ]
+      const customers = [{ id: 1, balance: 100 }, { id: 2, balance: -50 }, { id: 3, balance: 200, deleted: true }] as Customer[]
+      const ready = new Set(['ready'])
+      const report = summarizeCollections(payments, customers, ready, day)
+      eq('سال شمسی', report.currentYear, 1405)
+      eq('جمله از آغاز تا امروز', report.all.total, 510)
+      eq('نقدی', report.all.cash, 190)
+      eq('کفش تأییدشده', report.all.goods, 320)
+      eq('سند ناتکمیل', report.pending, 1)
+      eq('رسید امروز', report.todayTotal, 460)
+      eq('باقی قرض بدون پیش‌پرداخت دیگران', report.debt, 100)
+      eq('ماه قبل از حمل', report.monthAt(report.current - 1).total, 50)
+      eq('سال قبلی', report.years.get(1404)!.cash, 50)
+      eq('جملهٔ حمل', report.monthAt(report.current).total, 460)
+      eq('ماه بدون رسید', report.monthAt(report.current - 2).total, 0)
+      eq('جزئیات به ترتیب تازه‌ترین', report.monthAt(report.current).payments[0].amount, 120)
+      const personal = summarizeCollections(payments, customers, ready, day, 1)
+      eq('دو مشتری همنام جدا هستند', personal.all.total, 490)
+      eq('ماه مشتری اول', personal.monthAt(report.current).payments.length, 2)
+      eq('حساب خالی', summarizeCollections([], [], ready, day).all.total, 0)
     }
   },
   {

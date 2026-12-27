@@ -869,7 +869,7 @@ function fromRemote(tx: Transaction | undefined): boolean {
 }
 
 /** حالت «فقط مشاهده» (شریک): هیچ تغییری در ارقام ثبت نمی‌شود. actor = نام کاربر واردشده برای تاریخچهٔ سند. */
-export const accessFlags = { readOnly: false, actor: '' }
+export const accessFlags = { readOnly: false, isStaff: false, actor: '' }
 
 // «چه کسی ثبت کرد» فقط روی اسناد عادی نوشته می‌شود. اسناد معاملهٔ مستقیم و جنس دریافت‌شده
 // محتوای دقیق خود را با نسخهٔ مورد انتظار مقایسه می‌کنند؛ فیلد اضافه آن مقایسه را می‌شکند.

@@ -1,3 +1,4 @@
+import CollectionsReport from './customers/CollectionsReport'
 import { balanceToday } from '../lib/fixedExpenses'
 import { useAccountingDay } from '../lib/useAccountingDay'
 import { useState } from 'react'
@@ -37,6 +38,7 @@ export default function Accounts({ openCustomers, openPurchases, openExpenses }:
   const close = () => setSelected(null)
   return <div className="p-4">
     <div className="page-heading"><div><h1>حساب‌ها</h1><p>شخص را جستجو کنید و دفتر حساب او را باز کنید.</p></div></div>
+    <CollectionsReport />
     <input className={inputCls} aria-label="جستجوی حساب" placeholder="نام یا شمارهٔ تماس…" value={search} onChange={e => setSearch(e.target.value)} />
     <details className="surface my-4 p-4"><summary className="font-bold">افزودن و مدیریت حساب‌ها</summary><div className="mt-3 grid grid-cols-2 gap-2">
       <button className="surface p-3" onClick={openCustomers}>مشتریان</button><button className="surface p-3" onClick={() => openPurchases('suppliers')}>تأمین‌کنندگان</button><button className="surface p-3" onClick={() => openPurchases('sarrafs')}>صراف‌ها</button><button className="surface p-3" onClick={() => openPurchases('lenders')}>قرض‌دهندگان</button><button className="surface p-3" onClick={openExpenses}>طلبکاران مصارف</button>
