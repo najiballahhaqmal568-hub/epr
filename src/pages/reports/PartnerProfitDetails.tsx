@@ -1,9 +1,9 @@
+import { useState } from 'react'
+import PartnerStatement from './PartnerStatement'
 import { useLiveQuery } from 'dexie-react-hooks'
-import type { Supplier } from '../../db'
 import { fmtClock, fmtDate, fmtDateShort, fmtMoney, fmtShare } from '../../lib/format'
-import { partnerPeriodDetails, type partnershipOverview } from '../../lib/partnershipProfit'
+import { partnerPeriodDetails, type PartnershipOverview as Overview } from '../../lib/partnershipProfit'
 
-type Overview = Awaited<ReturnType<typeof partnershipOverview>>
 type TradingSummary = Overview['rows'][number]
 
 function Amount({ label, value, strong = false, signed = false }: {
@@ -60,13 +60,22 @@ export function PartnerBalance({ row, draws }: { row: TradingSummary; draws: num
   </>
 }
 
-export function PartnerProfitDetails({ partners, index, row, today }: {
-  partners: Supplier[]; index: number; row: TradingSummary; today: number
+export function PartnerProfitDetails({ overview, index, today }: {
+  overview: Overview; index: number; today: number
 }) {
+  const { partners } = overview
+  const row = overview.rows[index]
+  const [statement, setStatement] = useState(false)
   const { partner, start, summary, share, rentShare, otherExpenseShare } = row
   const periods = useLiveQuery(() => start ? partnerPeriodDetails(partners, index, today, start) : undefined,
     [partners, index, today, start])
   return <div className="text-sm">
+    {start ? <>
+      <button className="mb-3 min-h-11 w-full rounded-xl bg-[var(--action-tint)] font-bold text-[var(--action)]"
+        onClick={() => setStatement(true)}>صورت‌حساب شریک</button>
+      {statement && <PartnerStatement key={start} overview={overview} index={index} start={start}
+        today={today} onClose={() => setStatement(false)} />}
+    </> : <p>برای صورت‌حساب، تاریخ شروع سال شراکت را تعیین کنید.</p>}
     {summary && start && share !== undefined && <>
       {periods && <section aria-label="امروز و این ماه" className="mb-3 rounded-xl bg-slate-50 p-3">
         <h3 className="font-bold">امروز و این ماه</h3>

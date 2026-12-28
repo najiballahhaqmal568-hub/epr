@@ -1,5 +1,5 @@
 import { expensesForPeriod, rentCategories, calendarDays } from './fixedExpenses'
-import { db, type Supplier } from '../db'
+import { db, type CashMovement, type Expense, type Supplier } from '../db'
 import { loadCustomerGoodsReceipt } from './customerGoodsReceiptState'
 import { loadDirectTrade } from './directTradeState'
 import { addCalendarDays, startOfDay, startOfMonth } from './format'
@@ -86,7 +86,7 @@ export async function partnershipOverview(partners: Supplier[], now = Date.now()
       rentShare: shares?.rentShares[index] ?? 0, otherExpenseShare: shares?.otherExpenseShares[index] ?? 0 }
   })
   const remaining = shares ? shares.tradingProfit - shares.shares.reduce((a, b) => a + b, 0) : 0
-  return { rows, from: records ? from : undefined, netProfit: shares?.tradingProfit, remaining }
+  return { rows, partners, yearStart, from: records ? from : undefined, netProfit: shares?.tradingProfit, remaining }
 }
 
 /** The two schedules must use exactly the same documents, costs and rounding. */
@@ -175,4 +175,59 @@ function split(profit: number, weights: number[]): number[] {
   const unassigned = Math.max(0, 100 - weights.reduce((sum, share) => sum + share, 0))
   return allocate(Math.abs(profit), [...weights, unassigned]).slice(0, weights.length)
     .map(amount => profit < 0 ? -amount : amount)
+}
+
+// A home/personal expense can also have a cash leg. Count the full document once.
+export function isCashDraw(m: CashMovement) {
+  return !m.deleted && (m.type === 'withdrawal' ||
+    ((m.type === 'homeExpense' || m.type === 'personalExpense') && !m.drawAccountedByExpense))
+}
+
+export function isExpenseDraw(e: Expense) {
+  return !e.deleted && (e.type === 'home' || e.type === 'personal') && typeof e.drawAmount === 'number'
+}
+
+export type PartnershipOverview = Awaited<ReturnType<typeof partnershipOverview>>
+
+export async function partnerStatement(overview: PartnershipOverview, index: number, firstDay: number, lastDay: number) {
+  const { partners, yearStart } = overview
+  const { partner, start } = overview.rows[index]
+  if (!start || !Number.isFinite(firstDay) || !Number.isFinite(lastDay) ||
+      firstDay < startOfDay(start) || lastDay < firstDay || lastDay > startOfDay())
+    throw new Error('دورهٔ صورت‌حساب درست نیست.')
+  const from = Math.max(start, firstDay)
+  const until = addCalendarDays(lastDay, 1)
+  const [records, cash] = await Promise.all([
+    readTradingRecords(from, until),
+    db.cashMovements.where('date').between(from, until, true, false)
+      .filter(m => m.partnerName === partner.name && isCashDraw(m)).toArray()
+  ])
+  const draws = [
+    ...cash.map(m => ({ date: m.date, amount: -m.amount, cash: m.type === 'withdrawal',
+      label: m.type === 'withdrawal' ? 'برداشت نقدی' : m.type === 'homeExpense' ? 'مصرف خانه' : 'مصرف شخصی' })),
+    ...records.expenses.filter(e => e.partnerName === partner.name && isExpenseDraw(e))
+      .map(e => ({ date: e.date, amount: e.drawAmount!, cash: false,
+        label: e.type === 'home' ? 'مصرف خانه' : 'مصرف شخصی' }))
+  ].sort((a, b) => a.date - b.date)
+  const withdrawn = draws.reduce((sum, d) => sum + (d.cash ? d.amount : 0), 0)
+  const personal = draws.reduce((sum, d) => sum + (d.cash ? 0 : d.amount), 0)
+
+  // Include effective changes to the owner's percentage when another partner joins.
+  const dates = [from, ...shareBoundaries(partners).filter(d => d > from && d < until)]
+  const rates = [...new Set(dates)].sort((a, b) => a - b)
+    .map(date => ({ date, rate: weightsAt(partners, date, yearStart)[index] }))
+    .filter((item, i, all) => !i || item.rate !== all[i - 1].rate)
+
+  // Differences of cumulative allocations preserve the whole-afghani period total.
+  const ends = [until]
+  for (let end = startOfMonth(lastDay); end > from; end = startOfMonth(end - 1)) ends.push(end)
+  let share = 0
+  const months = ends.reverse().map(end => {
+    const cumulative = tradingShares(partners, records, from, end, yearStart).shares[index]
+    const amount = cumulative - share
+    share = cumulative
+    return { date: end - 1, amount }
+  })
+  return { name: partner.name, capital: partner.capital ?? 0, from, lastDay, share, withdrawn, personal,
+    balance: share - withdrawn - personal, draws, months, rates }
 }

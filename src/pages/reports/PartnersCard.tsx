@@ -10,7 +10,7 @@ import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import { netWorth } from '../../lib/networth'
 import { contractCapitalAdjustment, addPartner, setPartnerCapital, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
 import { parseNum } from '../../lib/format'
-import { partnershipOverview, partnershipProfitShares } from '../../lib/partnershipProfit'
+import { isCashDraw, isExpenseDraw, partnershipOverview, partnershipProfitShares } from '../../lib/partnershipProfit'
 import Row from './Row'
 import { PartnerBalance, PartnershipSummary, PartnerProfitDetails } from './PartnerProfitDetails'
 import PartnerShareModal from './PartnerShareModal'
@@ -44,7 +44,7 @@ export function PartnersCard() {
   )
   const today = useAccountingDay()
   const overview = useLiveQuery(() => partners?.length ? partnershipOverview(partners) : undefined, [partners, today])
-  const historyIndex = partners?.findIndex(p => p.name === historyFor) ?? -1
+  const historyIndex = overview?.rows.findIndex(row => row.partner.name === historyFor) ?? -1
   const historyAccount = overview?.rows[historyIndex]
   const nw = useLiveQuery(() => db.transaction('r', [db.suppliers, db.payments, db.expenses, db.variants, db.customers, db.purchases, db.cashMovements], async () =>
     ({ ...await netWorth(), openingAdjustment: await contractCapitalAdjustment() })), [today])
@@ -72,9 +72,9 @@ export function PartnersCard() {
   // سندهای نوِ خانه/شخصی کل مبلغ را نگه می‌دارند، حتی اگر بخشی قرض باشد.
   // حرکت صندوقِ همان سند دوباره جمع نمی‌شود؛ سندهای قدیمی همچنان از حرکت صندوق خوانده می‌شوند.
   const legacyDraws = movements?.filter((m) =>
-    m.date >= start && (m.type === 'withdrawal' || ((m.type === 'homeExpense' || m.type === 'personalExpense') && !m.drawAccountedByExpense))
+    m.date >= start && isCashDraw(m)
   ) ?? []
-  const allExpenseDraws = privateExpenses?.filter((e) => !e.deleted && typeof e.drawAmount === 'number') ?? []
+  const allExpenseDraws = privateExpenses?.filter(isExpenseDraw) ?? []
   const expenseDraws = allExpenseDraws.filter((e) => e.date >= start)
   const wSince = (n: string) =>
     legacyDraws.filter((m) => m.partnerName === n).reduce((s, m) => s - m.amount, 0)
@@ -319,8 +319,8 @@ export function PartnersCard() {
 
       {historyFor && (
         <Modal title={`جزئیات — ${historyFor}`} onClose={() => setHistoryFor(null)}>
-          {partners && historyAccount && historyAccount.partner.name === historyFor &&
-            <PartnerProfitDetails partners={partners} index={historyIndex} row={historyAccount} today={today} />}
+          {overview && historyAccount &&
+            <PartnerProfitDetails key={historyAccount.partner.id} overview={overview} index={historyIndex} today={today} />}
           <h3 className="my-3 font-bold">تاریخچهٔ سرمایه و برداشت‌ها</h3>
           {historyRows.map((row) => (
               <div key={row.key} className="mb-1 flex items-center justify-between rounded-lg bg-slate-50 p-2 text-sm">

@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react'
 import { inputCls } from '../../components/ui'
 import { AF_MONTHS, faDigits, fmtNum, jalaliDateParts, jalaliMonthWindow } from '../../lib/format'
 
-export function useContractDate(initial: 'today' | 'unset') {
+export function useContractDate(initial: 'today' | 'unset' | number) {
   const [parts, setParts] = useState(() => {
-    const today = jalaliDateParts(Date.now())
+    const today = jalaliDateParts(typeof initial === 'number' ? initial : Date.now())
     return initial === 'unset' ? { ...today, d: 0 } : today
   })
   const days = useMemo(() => {
