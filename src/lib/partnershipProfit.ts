@@ -2,7 +2,7 @@ import { expensesForPeriod, rentCategories, calendarDays } from './fixedExpenses
 import { db, type Supplier } from '../db'
 import { loadCustomerGoodsReceipt } from './customerGoodsReceiptState'
 import { loadDirectTrade } from './directTradeState'
-import { addCalendarDays, startOfDay } from './format'
+import { addCalendarDays, startOfDay, startOfMonth } from './format'
 import { shareAt, shareBoundaries } from './shareSchedule'
 import { allocate, afn } from './ops'
 import { profitSummary, type ProfitInput } from './profit'
@@ -61,22 +61,32 @@ export async function partnershipProfitShares(
 }
 
 export async function partnerTradingSummaries(partners: Supplier[], now = Date.now()) {
-  const openYear = Number((await db.settings.get('partnershipStart'))?.value ?? 0)
+  return (await partnershipOverview(partners, now)).rows
+}
+
+/** All totals use the same documents. The shop's full period can predate every listed partner. */
+export async function partnershipOverview(partners: Supplier[], now = Date.now()) {
+  const [year, closed] = await Promise.all([db.settings.get('partnershipStart'), db.settings.get('partnershipClosedThrough')])
+  const openYear = Math.max(Number(year?.value ?? 0), Number(closed?.value ?? 0))
   const until = addCalendarDays(now, 1)
   const yearStart = openYear > 0 && openYear < until ? openYear : until
   const starts = partners.map(p => {
-    const start = Math.max(p.profitShareStart ?? yearStart, openYear || 0)
+    const start = Math.max(p.profitShareStart ?? yearStart, openYear)
     return Number.isFinite(start) && start > 0 && start < until ? start : undefined
   })
-  const from = Math.min(until, ...starts.flatMap(start => start === undefined ? [] : [start]))
+  const from = Math.min(yearStart, ...starts.map(t => t ?? until))
   const records = from < until ? await readTradingRecords(from, until, now) : undefined
-  const shares = records ? tradingShares(partners, records, from, until, yearStart) : undefined
-  return partners.map((partner, index) => {
+  const shares = records && tradingShares(partners, records, from, until, yearStart)
+  const rates = weightsAt(partners, until - 1, yearStart)
+  const rows = partners.map((partner, index) => {
     const start = starts[index]
     const summary = records && start !== undefined ? profitForPeriod(records, start, until) : undefined
-    return { partner, start, summary, share: shares?.shares[index], days: start ? calendarDays(start, now) : 0,
+    return { partner, start, summary, rate: start ? rates[index] : partner.share ?? 0,
+      share: summary ? shares?.shares[index] : undefined, days: start ? calendarDays(start, now) : 0,
       rentShare: shares?.rentShares[index] ?? 0, otherExpenseShare: shares?.otherExpenseShares[index] ?? 0 }
   })
+  const remaining = shares ? shares.tradingProfit - shares.shares.reduce((a, b) => a + b, 0) : 0
+  return { rows, from: records ? from : undefined, netProfit: shares?.tradingProfit, remaining }
 }
 
 /** The two schedules must use exactly the same documents, costs and rounding. */
@@ -116,28 +126,20 @@ function weightsAt(partners: Supplier[], start: number, legacyStart: number) {
   return datedWeights.map((weight, index) => weight + legacyWeights[index] * scale)
 }
 
-export async function readDailyShares(partners: Supplier[], day: number, openFrom: number) {
+// Only load the shorter periods when the partner's details are open.
+// Each slice is rounded on its own, never used to reconstruct the year.
+export async function partnerPeriodDetails(partners: Supplier[], index: number, day: number, openFrom: number) {
   const until = addCalendarDays(day, 1)
-  if (!partners.length || openFrom >= until) return []
-  const records = await readTradingRecords(day, until)
-  return dailyPartnerShares(partners, records, day, openFrom)
-}
-
-/** Read-only daily allocation. Keep the closed portion of a settlement day out of the new period. */
-export function dailyPartnerShares(partners: Supplier[], records: ProfitInput, day: number, openFrom: number) {
-  const from = Math.max(day, openFrom)
-  const until = addCalendarDays(day, 1)
-  if (!partners.length || from >= until) return []
-  const { shares, tradingProfit } = tradingShares(partners, records, from, until, from)
-  const rates = weightsAt(partners, until - 1, from)
-  const changed = shareBoundaries(partners).some(date => date > from && date < until)
-  const rows = partners.map((partner, index) => ({
-    name: partner.name, rate: changed ? undefined : rates[index], amount: shares[index]
-  })).filter((_, index) => rates[index] > 0 || shares[index] !== 0)
-  const remainder = tradingProfit - shares.reduce((sum, n) => sum + n, 0)
-  const rate = Math.max(0, 100 - rates.reduce((sum, n) => sum + n, 0))
-  if (remainder || rate > 1e-9) rows.push({ name: 'باقی سهم مالک', rate: changed ? undefined : rate, amount: remainder })
-  return rows
+  const month = Math.max(openFrom, startOfMonth(day))
+  const today = Math.max(openFrom, day)
+  if (index < 0 || month >= until) return undefined
+  const records = await readTradingRecords(month, until)
+  const portion = (from: number) => {
+    const summary = profitForPeriod(records, from, until)
+    const { shares } = tradingShares(partners, records, from, until, openFrom)
+    return { net: summary.netProfit, share: shares[index] }
+  }
+  return { today: portion(today), month: portion(month), todayFrom: today, monthFrom: month }
 }
 
 function tradingShares(partners: Supplier[], records: ProfitInput, from: number, until: number, legacyStart: number) {

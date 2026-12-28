@@ -10,9 +10,9 @@ import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import { netWorth } from '../../lib/networth'
 import { contractCapitalAdjustment, addPartner, setPartnerCapital, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
 import { parseNum } from '../../lib/format'
-import { partnerTradingSummaries, partnershipProfitShares } from '../../lib/partnershipProfit'
+import { partnershipOverview, partnershipProfitShares } from '../../lib/partnershipProfit'
 import Row from './Row'
-import { DailyShares, PartnerProfitDetails } from './PartnerProfitDetails'
+import { PartnerBalance, PartnershipSummary, PartnerProfitDetails } from './PartnerProfitDetails'
 import PartnerShareModal from './PartnerShareModal'
 
 /**
@@ -21,7 +21,7 @@ import PartnerShareModal from './PartnerShareModal'
  * آخر سال: فایده = (گدام + صندوق + طلب مشتریان − قرض ما + برداشت‌ها) − سرمایه‌ها
  * و طبق فیصدی تقسیم و سال جدید شروع می‌شود.
  */
-export function PartnersCard({ showToday = false }: { showToday?: boolean }) {
+export function PartnersCard() {
   const [showAdd, setShowAdd] = useState(false)
   const [action, setAction] = useState<{ kind: 'capital' | 'withdraw' | 'share'; id: number; name: string } | null>(null)
   const [historyFor, setHistoryFor] = useState<string | null>(null)
@@ -43,7 +43,9 @@ export function PartnersCard({ showToday = false }: { showToday?: boolean }) {
     []
   )
   const today = useAccountingDay()
-  const breakdown = useLiveQuery(() => partners?.length ? partnerTradingSummaries(partners) : [], [partners, today])
+  const overview = useLiveQuery(() => partners?.length ? partnershipOverview(partners) : undefined, [partners, today])
+  const historyIndex = partners?.findIndex(p => p.name === historyFor) ?? -1
+  const historyAccount = overview?.rows[historyIndex]
   const nw = useLiveQuery(() => db.transaction('r', [db.suppliers, db.payments, db.expenses, db.variants, db.customers, db.purchases, db.cashMovements], async () =>
     ({ ...await netWorth(), openingAdjustment: await contractCapitalAdjustment() })), [today])
   const openingAdjustment = nw?.openingAdjustment ?? 0
@@ -111,13 +113,14 @@ export function PartnersCard({ showToday = false }: { showToday?: boolean }) {
   const remainingCapital = afn(assets - capSum - openingAdjustment)
   const suggested = Math.max(0, remainingCapital)
   const overCapital = capSum + openingAdjustment > assets + 0.5
+  const ready = partners && movements && privateExpenses && nw && yearStart !== undefined && closedThrough !== undefined
+  const actionClass = 'min-h-11 rounded-xl bg-[var(--action-tint)] px-1 text-sm font-bold text-[var(--action)]'
 
   return (
     <Card>
-      {showToday && partners && yearStart !== undefined && closedThrough !== undefined &&
-        <DailyShares partners={partners} day={today} openFrom={sharePeriodStart} />}
-      <p className="mb-1 font-bold text-slate-700">شرکا و سرمایه</p>
-      {start > 0 && <p className="mb-2 text-xs text-slate-400">شروع سال شراکت: {fmtDateShort(start)}</p>}
+      {ready && partners.length > 0 && overview && <PartnershipSummary
+        overview={overview} capital={capSum} draws={wSum} unnamed={untaggedDraw} />}
+      {(!ready || (partners.length > 0 && !overview)) && <p role="status">در حال خواندن حساب شراکت…</p>}
       {partners?.length === 0 && (
         <div className="mb-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
           <p className="mb-1 font-bold">شریکی ثبت نشده.</p>
@@ -128,128 +131,92 @@ export function PartnersCard({ showToday = false }: { showToday?: boolean }) {
           </p>
         </div>
       )}
-      {partners?.map((p, i) => (
-        <article key={p.id} aria-label={p.name} className="mb-2 rounded-xl bg-slate-50 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-1">
-            <p className="break-words font-bold text-slate-800">
-              {p.name} <span className="text-xs font-normal text-teal-700">({fmtShare(p.share ?? 0)})</span>
-            </p>
-            <p className="text-sm font-bold text-teal-700">سرمایه: {fmtMoney(p.capital ?? 0)}</p>
-          </div>
-          {p.profitShareStart !== undefined && (
-            <p className="mt-1 text-xs text-slate-500">شروع سهم در مفاد و مصارف: {fmtDateShort(p.profitShareStart)}</p>
-          )}
-          {breakdown?.[i] && breakdown[i].partner.id === p.id && <PartnerProfitDetails row={breakdown[i]} />}
-          {!!p.shareHistory?.length && (
-            <details className="mt-2 text-sm text-slate-700">
-              <summary className="cursor-pointer font-bold">تاریخچهٔ تغییر فیصدی</summary>
-              {p.shareHistory.map((change, i) => (
-                <p className="mt-1" key={i}>
-                  {fmtDateShort(change.from)}، از {fmtShare(change.previous)} به {fmtShare(change.share)}
-                  <span className="block text-xs text-slate-500">ثبت در {fmtDate(change.recordedAt)}</span>
-                </p>
-              ))}
-              {p.replacedShareChanges?.map((change, i) => (
-                <p className="mt-2 border-t border-slate-200 pt-1" key={i}>
-                  {fmtDateShort(change.from)}، از {fmtShare(change.previous)} به {fmtShare(change.share)}
-                  <span className="block text-xs text-slate-500">ثبت در {fmtDate(change.recordedAt)} · در {fmtDate(change.replacedAt)} جایگزین شد و دیگر حساب نمی‌شود.</span>
-                </p>
-              ))}
-            </details>
-          )}
-          <p className="mt-1 text-xs text-slate-500">برداشت/مصرف امسال: {fmtMoney(wSince(p.name))}</p>
-          <div className="mt-2 flex gap-4">
-            {!accessFlags.readOnly && (
-              <button className="text-xs font-bold text-teal-700"
-                onClick={() => setAction({ kind: 'capital', id: p.id!, name: p.name })}>
-                ＋ سرمایه‌گذاری
+      {ready && overview?.rows.map(row => {
+        const p = row.partner
+        return <article key={p.id} aria-label={p.name} className="mb-4 rounded-2xl border border-[var(--border-subtle)] p-3">
+          <PartnerBalance row={row} draws={wSince(p.name)} />
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {!accessFlags.readOnly && <>
+              <button className={actionClass} onClick={() => setAction({ kind: 'capital', id: p.id!, name: p.name })}>
+                افزودن سرمایه
               </button>
-            )}
-            {!accessFlags.readOnly && <button
-              className="text-xs font-bold text-amber-700"
-              onClick={() => {
+              <button className={actionClass} onClick={() => {
                 setAction({ kind: 'withdraw', id: p.id!, name: p.name })
                 setAmount(''); setNote(''); setError('')
-              }}
-            >
-              برداشت/مصرف
-            </button>}
-            <button className="mr-auto text-xs text-slate-500" onClick={() => setHistoryFor(p.name)}>
-              جزئیات ←
-            </button>
+              }}>برداشت</button>
+              <button className={actionClass} onClick={() => setAction({ kind: 'share', id: p.id!, name: p.name })}>
+                اصلاح فیصدی
+              </button>
+            </>}
+            <button className={actionClass + (accessFlags.readOnly ? ' col-span-2' : '')}
+              onClick={() => setHistoryFor(p.name)}>جزئیات حساب</button>
           </div>
-          {!accessFlags.readOnly && <div className="mt-1">
-            <button
-              className="min-h-11 text-xs font-bold text-slate-600"
-              onClick={() => setAction({ kind: 'share', id: p.id!, name: p.name })}
-            >
-              ✏️ اصلاح فیصدی سهم ({fmtShare(p.share ?? 0)})
-            </button>
-          </div>}
         </article>
-      ))}
-      {!accessFlags.readOnly && overCapital && (
-        <div className="mb-2 rounded-xl bg-red-50 p-3 text-sm text-red-800">
-          <p className="mb-1 font-bold">⚠️ مجموع سرمایه‌ها از دارایی خالص بیشتر است</p>
-          <p>
-            مجموع سرمایه‌ها با تعدیل پرداخت قبلی: <b>{fmtMoney(capSum + openingAdjustment)}</b> — ولی دارایی خالص دکان: <b>{fmtMoney(assets)}</b>. به همین سبب
-            «فایده/نقص سال» به‌غلط <b>{fmtMoney(capSum + openingAdjustment - assets)}</b> نقص نشان می‌دهد.
-          </p>
-          <p className="mt-1">
-            سرمایهٔ شریک = همان پولی که داده (دست نزنید). فقط <b>سرمایهٔ خودتان (مالک)</b> را اصلاح کنید — سرمایهٔ مالک
-            یعنی باقی‌ماندهٔ دارایی.
-          </p>
-          <div className="mt-2">
-            {partners?.map((p) => {
-              const correct = afn(assets - openingAdjustment - (capSum - (p.capital ?? 0)))
-              if (correct === (p.capital ?? 0)) return null
-              return (
-                <button
-                  key={p.id}
-                  className="mb-1 w-full rounded-lg bg-white px-3 py-2 text-right text-xs font-bold text-red-700"
-                  onClick={async () => {
-                    if (confirm(`سرمایهٔ «${p.name}» از ${fmtMoney(p.capital ?? 0)} به ${fmtMoney(correct)} اصلاح شود؟`))
-                      try {
-                        await setPartnerCapital(p.id!, correct)
-                      } catch (e) {
-                        setError(e instanceof Error ? e.message : String(e))
-                      }
-                  }}
-                >
-                  اصلاح سرمایهٔ «{p.name}» ← {fmtMoney(correct)}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
+      })}
       {(partners?.length ?? 0) > 0 && !partners?.some(p => p.profitShareStart !== undefined) && shareSum !== 100 && (
         <p className="mb-2 text-xs font-bold text-red-600">⚠️ مجموع فیصدی‌ها {fmtShare(shareSum)} است — باید ۱۰۰٪ شود.</p>
       )}
       {!accessFlags.readOnly && <>
-        <div className="flex gap-2">
-          <button onClick={() => { setShowAdd(true); setPartnerDate(undefined); setError(''); setCashNow(false); setName(''); setShare(''); setCapitalStr('') }} className="flex-1 rounded-xl border border-dashed border-teal-600 py-2 text-sm font-bold text-teal-700">
-            ＋ شریک جدید (در میان سال)
-          </button>
-          {(partners?.length ?? 0) > 0 && (
-            <button onClick={() => setShowSettle(true)} className="flex-1 rounded-xl bg-[var(--action)] py-2 text-sm font-bold text-white">
-              📒 حساب سال شراکت
-            </button>
+        <button onClick={() => { setShowAdd(true); setPartnerDate(undefined); setError(''); setCashNow(false); setName(''); setShare(''); setCapitalStr('') }} className="mb-3 min-h-11 w-full rounded-xl border border-dashed border-teal-600 py-2 text-sm font-bold text-teal-700">
+          ＋ شریک جدید (در میان سال)
+        </button>
+        <section aria-label="تصفیهٔ سالانه" className="mt-2 border-t border-[var(--border-subtle)] pt-3">
+          <h3 className="font-bold">تصفیهٔ سالانه</h3>
+          <p className="my-2 text-xs leading-5 text-[var(--text-secondary)]">
+            حساب بالا از فروش و مصارف ثبت‌شده است. برای تصفیهٔ نهایی، دارایی، طلب و قرض دکان هم حساب می‌شود.
+          </p>
+          {ready && partners.length > 0 && <button onClick={() => setShowSettle(true)}
+            className="min-h-11 w-full rounded-xl border border-[var(--action)] text-sm font-bold text-[var(--action)]">
+            حساب سال شراکت و بستن سال
+          </button>}
+          <details className="mt-2">
+            <summary className="cursor-pointer py-2 text-sm font-bold">تنظیم تاریخ شروع سال شراکت</summary>
+            <label className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              تاریخ شروع سال شراکت
+              <input
+                type="date"
+                className="rounded-lg border border-slate-300 px-2 py-1"
+                value={start ? toDateInput(start) : ''}
+                onChange={(e) => {
+                  setDateError('')
+                  setYearStart(e.target.value ? fromDateInput(e.target.value) : 0).catch((err) => setDateError(err instanceof Error ? err.message : String(err)))
+                }}
+              />
+            </label>
+            {dateError && <p role="alert" className="mt-1 text-xs font-bold text-red-600">{dateError}</p>}
+          </details>
+          {overCapital && (
+            <details className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+              <summary className="cursor-pointer font-bold">بررسی تفاوت سرمایه و دارایی</summary>
+              <p>
+                مجموع سرمایه‌ها با تعدیل پرداخت قبلی: <b>{fmtMoney(capSum + openingAdjustment)}</b> و دارایی خالص دکان {fmtMoney(assets)} است.
+                برداشت و زیان هم می‌تواند سبب این تفاوت شود. تنها در صورت اشتباه در ثبت سرمایه، آن را اصلاح کنید.
+              </p>
+              <div className="mt-2">
+                {partners?.map((p) => {
+                  const correct = afn(assets - openingAdjustment - (capSum - (p.capital ?? 0)))
+                  if (correct < 0 || correct === (p.capital ?? 0)) return null
+                  return (
+                    <button
+                      key={p.id}
+                      className="mb-1 min-h-11 w-full rounded-lg bg-[#991b1b] px-3 py-2 text-right text-sm font-bold text-white"
+                      onClick={async () => {
+                        if (confirm(`سرمایهٔ «${p.name}» از ${fmtMoney(p.capital ?? 0)} به ${fmtMoney(correct)} اصلاح شود؟`))
+                          try {
+                            await setPartnerCapital(p.id!, correct)
+                          } catch (e) {
+                            setError(e instanceof Error ? e.message : String(e))
+                          }
+                      }}
+                    >
+                      اصلاح سرمایهٔ «{p.name}» ← {fmtMoney(correct)}
+                    </button>
+                  )
+                })}
+              </div>
+            </details>
           )}
-        </div>
-        <label className="mt-2 flex items-center justify-between text-xs text-slate-500">
-          تاریخ شروع سال شراکت
-          <input
-            type="date"
-            className="rounded-lg border border-slate-300 px-2 py-1"
-            value={start ? toDateInput(start) : ''}
-            onChange={(e) => {
-              setDateError('')
-              setYearStart(e.target.value ? fromDateInput(e.target.value) : 0).catch((err) => setDateError(err instanceof Error ? err.message : String(err)))
-            }}
-          />
-        </label>
-        {dateError && <p role="alert" className="mt-1 text-xs font-bold text-red-600">{dateError}</p>}
+        </section>
       </>}
 
       {showAdd && (
@@ -352,6 +319,9 @@ export function PartnersCard({ showToday = false }: { showToday?: boolean }) {
 
       {historyFor && (
         <Modal title={`جزئیات — ${historyFor}`} onClose={() => setHistoryFor(null)}>
+          {partners && historyAccount && historyAccount.partner.name === historyFor &&
+            <PartnerProfitDetails partners={partners} index={historyIndex} row={historyAccount} today={today} />}
+          <h3 className="my-3 font-bold">تاریخچهٔ سرمایه و برداشت‌ها</h3>
           {historyRows.map((row) => (
               <div key={row.key} className="mb-1 flex items-center justify-between rounded-lg bg-slate-50 p-2 text-sm">
                 <span>

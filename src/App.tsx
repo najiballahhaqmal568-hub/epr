@@ -501,7 +501,7 @@ export default function App() {
             <h1>{tab === 'partners' ? 'شراکت' : 'کرایه'}</h1>
             <button onClick={() => setTab('dashboard')} className="customers-back">برگشت</button>
           </div>
-          {tab === 'partners' ? <PartnersCard showToday /> : <FixedContracts />}
+          {tab === 'partners' ? <PartnersCard /> : <FixedContracts />}
         </div>
       )}
       {tab === 'reports' && !isStaff && <Reports onBack={() => setTab(reportsFrom)} />}

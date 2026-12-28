@@ -2032,9 +2032,9 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
         const host = document.createElement('div'); document.body.append(host)
         const root = createRoot(host)
         try {
-          root.render(createElement(PartnersCard, { netProfit: 0 }))
-          await waitUntil(() => host.textContent?.includes('برداشت/مصرف امسال') === true)
-          const drawLine = Array.from(host.querySelectorAll('p')).find(p => p.textContent?.includes('برداشت/مصرف امسال'))
+          root.render(createElement(PartnersCard))
+          await waitUntil(() => host.textContent?.includes('برداشت و مصارف شخصی') === true)
+          const drawLine = Array.from(host.querySelectorAll('article dt')).find(p => p.textContent === 'برداشت و مصارف شخصی')?.nextElementSibling
           is('راپور واقعی شریک برداشت را دوبار جمع نمی‌کند', drawLine?.textContent?.includes('۱٬۵۰۰'), true)
         } finally { root.unmount(); host.remove() }
         const snapshot = JSON.stringify([await db.expenses.toArray(), await db.cashMovements.toArray(), await db.suppliers.toArray()])
@@ -2686,9 +2686,9 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       document.body.append(partnersHost)
       const partnersRoot = createRoot(partnersHost)
       try {
-        partnersRoot.render(createElement(PartnersCard, { netProfit: 0 }))
-        await waitUntil(() => partnersHost.textContent?.includes('برداشت/مصرف امسال') === true)
-        const drawLine = Array.from(partnersHost.querySelectorAll('p')).find((p) => p.textContent?.includes('برداشت/مصرف امسال'))
+        partnersRoot.render(createElement(PartnersCard))
+        await waitUntil(() => partnersHost.textContent?.includes('برداشت و مصارف شخصی') === true)
+        const drawLine = Array.from(partnersHost.querySelectorAll('article dt')).find(p => p.textContent === 'برداشت و مصارف شخصی')?.nextElementSibling
         is('راپور شریک کل ۶۲۰۰ افغانی خانه و شخصی را نشان می‌دهد', drawLine?.textContent?.includes('۶٬۲۰۰'), true)
         const detailsButton = Array.from(partnersHost.querySelectorAll('button')).find((button) => button.textContent?.includes('جزئیات'))
         detailsButton?.click()
@@ -2697,8 +2697,8 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
         is('جزئیات شریک کل مصرف قرضی شخصی را نشان می‌دهد', partnersHost.textContent?.includes('مصرف شخصی') && partnersHost.textContent?.includes('۱٬۲۰۰'), true)
 
         await db.settings.put({ key: 'partnershipStart', value: now + 1000 })
-        await waitUntil(() => drawLine?.textContent?.includes(': ۰ ؋') === true)
-        is('بعد از شروع سال نو، خلاصهٔ امسال صفر می‌شود', drawLine?.textContent?.includes(': ۰ ؋'), true)
+        await waitUntil(() => drawLine?.textContent === '۰ ؋')
+        is('بعد از شروع سال نو، خلاصهٔ امسال صفر می‌شود', drawLine?.textContent === '۰ ؋', true)
         const historyLabels = Array.from(partnersHost.querySelectorAll('b')).map((node) => node.textContent?.trim())
         is('بعد از شروع سال نو، مصرف خانه در جزئیات تاریخی می‌ماند', historyLabels.includes('مصرف خانه'), true)
         is('بعد از شروع سال نو، مصرف شخصی در جزئیات تاریخی می‌ماند', historyLabels.includes('مصرف شخصی'), true)
@@ -2733,10 +2733,10 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
       document.body.append(legacyHost)
       const legacyRoot = createRoot(legacyHost)
       try {
-        legacyRoot.render(createElement(PartnersCard, { netProfit: 0 }))
+        legacyRoot.render(createElement(PartnersCard))
         // سطر پیش از خواندن اسناد با «۰ ؋» نشان داده می‌شود — صبر تا عدد واقعی برسد (بدون این، گاهی سرخ می‌شد)
-        const drawLine = () => Array.from(legacyHost.querySelectorAll('p')).find((p) => p.textContent?.includes('برداشت/مصرف امسال'))
-        await waitUntil(() => Boolean(drawLine()) && !drawLine()!.textContent!.includes(': ۰ ؋'))
+        const drawLine = () => Array.from(legacyHost.querySelectorAll('article dt')).find(p => p.textContent === 'برداشت و مصارف شخصی')?.nextElementSibling
+        await waitUntil(() => Boolean(drawLine()) && drawLine()!.textContent !== '۰ ؋')
         const legacyDrawLine = drawLine()
         is('سند قدیمی بدون نشانگر همراه سند نو یک‌بار حساب می‌شود', legacyDrawLine?.textContent?.includes('۵٬۷۰۰'), true)
       } finally {

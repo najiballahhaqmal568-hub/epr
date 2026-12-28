@@ -45,6 +45,7 @@ try {
 
   // move the start date to tomorrow: the 1,000 withdrawal now falls before the start
   const tomorrow = await page.evaluate(() => { const d = new Date(Date.now() + 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })
+  await page.getByText('تنظیم تاریخ شروع سال شراکت').click()
   await page.locator('input[type="date"]').fill(tomorrow)
   await page.waitForTimeout(400)
   const after = await yearRow()
