@@ -28,6 +28,10 @@ for (const role of ['staff', 'viewer']) {
       assert.equal(await page.getByRole('button', { name: /^راپورها/ }).count(), 0)
     } else {
       const before = await businessSnapshot(page)
+      await page.getByRole('button', { name: 'شراکت', exact: true }).click()
+      await page.getByRole('heading', { name: 'شراکت' }).waitFor()
+      assert.equal(await page.getByRole('button', { name: /شریک جدید|اصلاح فیصدی|برداشت|سرمایه‌گذاری/ }).count(), 0)
+      await page.getByRole('button', { name: 'برگشت', exact: true }).click()
       await page.getByRole('navigation').getByRole('button', { name: 'فروش', exact: true }).click()
       await page.getByRole('heading', { name: 'میز فروش', exact: true }).waitFor()
       assert.equal(await page.getByRole('button', { name: 'ثبت فروش', exact: true }).count(), 0)

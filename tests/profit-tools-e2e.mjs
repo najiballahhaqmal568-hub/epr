@@ -46,8 +46,10 @@ try {
   await page.getByRole('region', { name: 'پیام این ساعت' }).waitFor({ state: 'detached' })
   assert.equal(await page.evaluate(async () => (await (await import('/src/db.ts')).db.settings.get('dayClosed'))?.value), (await page.evaluate(async () => (await import('/src/lib/format.ts')).startOfDay(Date.now()))))
 
-  // 3) Monthly target: set 2,000 → 700 / 2,000 = 35٪ on the Home card.
-  const card = page.getByRole('button', { name: /مفاد خالص این ماه .* از کجا آمد/ })
+  // 3) Monthly target: set 2,000 → 700 / 2,000 = 35٪ in Reports.
+  const reports = page.getByRole('button', { name: 'راپورها', exact: true })
+  await reports.click()
+  const card = page.getByRole('button', { name: /مقایسه با ماه گذشته و هدف ماهانه/ })
   await card.click()
   const target = page.getByRole('region', { name: 'هدف مفاد ماهانه' })
   await target.getByLabel('هدف مفاد خالص هر ماه').fill('۲۰۰۰')

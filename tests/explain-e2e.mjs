@@ -27,6 +27,8 @@ try {
     const lender = await db.suppliers.add({ name: 'حاجی', kind: 'lender', balance: 0, createdAt: Date.now() })
     await addOpeningDebt('supplier', lender, 'حاجی', 30000, 'قرض')
     await db.cashMovements.add({ date: Date.now(), type: 'capitalIn', amount: 5000, box: 'خانه', note: 'آزمایش' })
+    await db.customers.add({ name: 'پیشکی', type: 'retail', balance: -200, createdAt: 1 })
+    await db.purchases.add({ supplierId: s, supplierName: 'بار کرایه', date: Date.now(), lines: [], total: 0, paid: 0, landingUnpaid: 400 })
     // Two sales today: one cash, one partly on credit with a discount.
     await addSale({ date: Date.now(), saleType: 'retail', lines: [{ variantId: v1, productName: 'کوهستان', size: '40', color: 'سیاه', qty: 2, unitPrice: 900 }], total: 1800, paid: 1800 })
     await addSale({ date: Date.now(), customerId: c, customerName: 'احمد', saleType: 'retail', lines: [{ variantId: v2, productName: 'بامیان', size: '42', color: 'قهوه‌ای', qty: 1, unitPrice: 1500 }], total: 1400, paid: 400, discount: 100 })
@@ -36,12 +38,16 @@ try {
   // 1) Today's sales: total and profit steps. Profit = (1,800 + 1,500) − (1,000 + 1,000) − 100 = 1,200.
   const card = page.getByRole('button', { name: /فروش امروز .* از کجا آمد/ })
   await card.getByText('۳٬۲۰۰ ؋', { exact: true }).waitFor()
-  assert.match(await card.innerText(), /۳٬۲۰۰ ؋[\s\S]*مفاد خالص امروز\s*۱٬۲۰۰ ؋/)
+  assert.match(await card.innerText(), /۳٬۲۰۰ ؋/)
+  const net = page.getByRole('button', { name: /مفاد خالص امروز.*۱٬۲۰۰ ؋/ })
   await card.click()
   const sales = page.getByRole('dialog', { name: 'فروش امروز از کجا آمد' })
   assert.match(await sales.innerText(), /مجموع: ۳٬۲۰۰ ؋ — ۲ فروش/)
   assert.match(await sales.innerText(), /قرض ۱٬۰۰۰ ؋/)
-  const profit = await sales.getByRole('region', { name: 'مفاد امروز' }).innerText()
+  await page.keyboard.press('Escape')
+  await sales.waitFor({ state: 'hidden' })
+  await net.click()
+  const profit = await page.getByRole('region', { name: 'مفاد امروز' }).innerText()
   assert.match(profit, /قیمت فروش اجناس\s*۳٬۳۰۰ ؋[\s\S]*−۲٬۰۰۰ ؋[\s\S]*تخفیف\s*−۱۰۰ ؋[\s\S]*مفاد فروش پیش از مصارف\s*۱٬۲۰۰ ؋[\s\S]*مفاد خالص امروز\s*۱٬۲۰۰ ؋/)
   await page.screenshot({ path: `${shots}/sales-390.png`, fullPage: true })
   await page.keyboard.press('Escape')
@@ -49,10 +55,9 @@ try {
   // 2) Every account tile: breakdown total equals the tile.
   for (const [tileLabel, title, extra] of [
     ['طلب از مشتریان', 'طلب از مشتریان از کجا آمد', /احمد[\s\S]*۳٬۵۰۰ ؋/],
-    ['صندوق', 'صندوق از کجا آمد', /خانه[\s\S]*۵٬۰۰۰ ؋/],
-    ['موجودی گدام', 'موجودی گدام از کجا آمد', /کوهستان[\s\S]*۱۸ جوړه[\s\S]*بامیان[\s\S]*۳ جوړه/],
-    ['قرض ما — تأمین‌کنندگان', 'قرض ما از کجا آمد', /قرض از اشخاص: ۳۰٬۰۰۰ ؋[\s\S]*حاجی/],
-    ['قرض ما — اشخاص', 'قرض از اشخاص از کجا آمد', /حاجی/]
+    ['موجودی صندوق', 'صندوق از کجا آمد', /خانه[\s\S]*۵٬۰۰۰ ؋/],
+    ['ارزش اجناس گدام', 'موجودی گدام از کجا آمد', /کوهستان[\s\S]*۱۸ جوړه[\s\S]*بامیان[\s\S]*۳ جوړه/],
+    ['قرض ما به دیگران', 'قرض ما از کجا آمد', /۳۷٬۶۰۰ ؋[\s\S]*۷٬۰۰۰ ؋[\s\S]*قرض از اشخاص · ۳۰٬۰۰۰ ؋[\s\S]*حاجی[\s\S]*۴۰۰ ؋[\s\S]*۲۰۰ ؋/]
   ]) {
     const tile = page.getByRole('button').filter({ hasText: tileLabel }).last()
     // the amount is the last number in the tile (a count such as «۱ مشتری» may sit under the name)
@@ -64,13 +69,13 @@ try {
     const total = digits(text.match(/مجموع[^:]*: ([^\n—·]+)/)[1])
     assert.equal(total, tileNumber, `${tileLabel}: breakdown total equals the tile`)
     assert.match(text, extra)
-    await page.screenshot({ path: `${shots}/${['receivables', 'cash', 'stock', 'payables', 'loans'][['طلب از مشتریان', 'صندوق', 'موجودی گدام', 'قرض ما — تأمین‌کنندگان', 'قرض ما — اشخاص'].indexOf(tileLabel)]}-390.png`, fullPage: true })
+    await page.screenshot({ path: `${shots}/${['receivables', 'cash', 'stock', 'payables'][['طلب از مشتریان', 'موجودی صندوق', 'ارزش اجناس گدام', 'قرض ما به دیگران'].indexOf(tileLabel)]}-390.png`, fullPage: true })
     await page.keyboard.press('Escape')
     await sheet.waitFor({ state: 'detached' })
   }
 
   // 3) The action button still reaches the full page.
-  await page.getByRole('button').filter({ hasText: 'موجودی گدام' }).last().click()
+  await page.getByRole('button').filter({ hasText: 'ارزش اجناس گدام' }).last().click()
   await page.getByRole('button', { name: 'دیدن گدام' }).click()
   await page.getByRole('heading', { name: 'گدام و خرید' }).waitFor()
 

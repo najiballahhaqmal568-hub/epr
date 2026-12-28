@@ -1,5 +1,4 @@
-// Home shows partner summaries first, then shop totals for the year and month. A heavy-expense
-// month can show a loss while the year is in profit. The year opens «امسال» with the same figures.
+// Partner details and monthly/annual results remain accessible separately from home.
 // Synthetic data only; external requests blocked by localApp.
 // Numbers are worked out by hand in the comments so a wrong screen cannot pass by accident.
 import assert from 'node:assert/strict'
@@ -51,37 +50,21 @@ try {
   await page.goto(origin, { waitUntil: 'domcontentloaded' })
   await page.getByRole('heading', { name: 'خانه', exact: true }).waitFor()
 
-  // year: profit 20,000 + 4,000 = 24,000; expenses 3,000 + 9,000 = 12,000; net +12,000 (last year's sale excluded)
-  const hero = page.getByRole('region', { name: 'سرخط امروز' })
-  const year = hero.getByRole('button', { name: /^مفاد خالص امسال .*۱۲٬۰۰۰ ؋ — از کجا آمد$/ })
-  await year.waitFor()
-  const yearText = await text(year)
-  assert.match(yearText, /▲ ۱۲٬۰۰۰ ؋ مفاد/)
-  assert.match(yearText, /مفاد فروش امسال ۲۴٬۰۰۰ ؋/)
-  assert.match(yearText, /مصرف امسال ۱۲٬۰۰۰ ؋/)
-  assert.match(await text(hero), /امسال تا امروز · از ۱ حمل/)
-
-  // month: 4,000 − 9,000 = −5,000, still said plainly, below the year
-  const month = hero.getByRole('button', { name: /^مفاد خالص این ماه .*−?۵٬۰۰۰ ؋ — از کجا آمد$/ })
-  const monthText = await text(month)
-  assert.match(monthText, /این ماه تا امروز ▼ ۵٬۰۰۰ ؋ زیان/)
-  assert.match(monthText, /مفاد فروش ۴٬۰۰۰ ؋ · مصرف ۹٬۰۰۰ ؋/)
-
-  // Partners see trading totals from their own start day, including that day's sale.
-  // A's share: 17% × 12,000 = 2,040. B's share: 25% × −5,000 = −1,250.
-  const details = hero.locator('summary', { hasText: 'سهم شرکا تا امروز' })
-  const partnerA = hero.getByRole('article', { name: 'شریک الف' })
-  const partnerB = hero.getByRole('article', { name: 'شریک ب' })
-  await partnerA.waitFor()
-  const [partnerBox, yBox, mBox] = await Promise.all([partnerA.boundingBox(), year.boundingBox(), month.boundingBox()])
-  assert.ok(partnerBox.y < yBox.y, 'partner results are open by default, above shop totals')
-  assert.ok(yBox.y < mBox.y, 'year totals precede month totals')
-  assert.match(await text(partnerA), /از ۱۹ اسد ۱۴۰۵ تا امروز/)
-  assert.match(await text(partnerA), /مفاد فروش پس از برگشتی‌ها ۲۴٬۰۰۰ ؋ مصارف تجارت ۱۲٬۰۰۰ ؋ مفاد خالص دوره ۱۲٬۰۰۰ ؋ سهم شریک از مفاد ۲٬۰۴۰ ؋/)
-  assert.match(await text(partnerB), /از ۳ میزان ۱۴۰۵ تا امروز/)
-  assert.match(await text(partnerB), /مفاد فروش پس از برگشتی‌ها ۴٬۰۰۰ ؋ مصارف تجارت ۹٬۰۰۰ ؋ زیان خالص دوره ۵٬۰۰۰ ؋ سهم شریک از زیان ۱٬۲۵۰ ؋/)
-  assert.match(await text(hero.getByRole('article', { name: 'مالک آزمایشی' })), /از آغاز سال شراکت، ۱ حمل ۱۴۰۵ تا امروز.*سهم شریک از مفاد ۱۱٬۲۱۰ ؋/)
-
+  const open = name => page.getByRole('button', { name, exact: true }).click()
+  const comparison = page.getByRole('button', { name: /مقایسه با ماه گذشته و هدف ماهانه/ })
+  assert.doesNotMatch(await text(page.locator('main')), /شریک الف|شریک ب|مفاد امسال/)
+  await open('شراکت')
+  await page.getByRole('heading', { name: 'شراکت' }).waitFor()
+  const partnerA = page.getByRole('article', { name: 'شریک الف' })
+  const partnerB = page.getByRole('article', { name: 'شریک ب' })
+  const owner = page.getByRole('article', { name: 'مالک آزمایشی' })
+  const details = partnerA.locator('summary').first()
+  await details.click()
+  await partnerB.locator('summary').first().click()
+  await owner.locator('summary').first().click()
+  assert.match(await text(partnerA), /سهم شریک از مفاد ۲٬۰۴۰ ؋.*از ۱۹ اسد ۱۴۰۵ تا امروز.*مفاد فروش پس از برگشتی‌ها ۲۴٬۰۰۰ ؋ مصارف تجارت ۱۲٬۰۰۰ ؋ مفاد خالص دوره ۱۲٬۰۰۰ ؋/)
+  assert.match(await text(partnerB), /سهم شریک از زیان ۱٬۲۵۰ ؋.*از ۳ میزان ۱۴۰۵ تا امروز.*مفاد فروش پس از برگشتی‌ها ۴٬۰۰۰ ؋ مصارف تجارت ۹٬۰۰۰ ؋ زیان خالص دوره ۵٬۰۰۰ ؋/)
+  assert.match(await text(owner), /سهم شریک از مفاد ۱۱٬۲۱۰ ؋.*از آغاز سال شراکت، ۱ حمل ۱۴۰۵ تا امروز/)
   for (const mode of ['light', 'sun', 'dark']) {
     await page.evaluate(async (m) => (await import('/src/lib/displayMode.ts')).setDisplayMode(m), mode)
     await page.waitForTimeout(450)
@@ -89,9 +72,9 @@ try {
   }
   await page.evaluate(async () => (await import('/src/lib/displayMode.ts')).setDisplayMode('light'))
   await details.click()
-  await partnerA.waitFor({ state: 'hidden' })
+  await partnerA.getByText(/از ۱۹ اسد.*تا امروز/).waitFor({ state: 'hidden' })
   await details.click()
-  await partnerA.waitFor()
+  await partnerA.getByText(/از ۱۹ اسد.*تا امروز/).waitFor()
 
   const capitalAccount = () => page.evaluate(async () => {
     const { db } = await import('/src/db.ts')
@@ -102,7 +85,7 @@ try {
     return { capital: partner.capital, balance: partner.balance, share: partner.share, cash, stock, loans, payables, receipts }
   })
   const before = await capitalAccount()
-  await partnerA.getByRole('button', { name: '＋ افزودن سرمایه' }).click()
+  await partnerA.getByRole('button', { name: '＋ سرمایه‌گذاری' }).click()
   const capital = page.getByRole('dialog', { name: 'سرمایه‌گذاری — شریک الف' })
   const confirmCapital = capital.getByRole('button', { name: 'ثبت', exact: true })
   await capital.waitFor()
@@ -123,10 +106,19 @@ try {
   assert.match(await text(partnerA), /سهم شریک از مفاد ۲٬۰۴۰ ؋/)
 
   // tap the year → the report opens on «امسال» with the same net; back returns home
-  await year.click()
+  await open('برگشت')
+  await open('راپورها')
+  await comparison.click()
+  const steps = page.getByRole('region', { name: 'مفاد قدم‌به‌قدم' })
+  assert.match(await text(steps), /مفاد فروش ۴٬۰۰۰ ؋.*مصارف تجارت −۹٬۰۰۰ ؋.*مفاد خالص .{0,2}۵٬۰۰۰ ؋/)
+  await page.keyboard.press('Escape')
+  await steps.waitFor({ state: 'hidden' })
+  await open('امسال')
   await page.getByRole('heading', { name: 'راپورها' }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'امسال', exact: true }).getAttribute('aria-pressed'), 'true')
-  assert.match(await text(page.getByRole('region', { name: 'مفاد', exact: true })), /مفاد خالص ۱۲٬۰۰۰ ؋/)
+  const year = page.getByRole('region', { name: 'مفاد', exact: true })
+  await year.getByText('۱۲٬۰۰۰ ؋', { exact: true }).first().waitFor()
+  assert.match(await text(year), /مفاد خالص ۱۲٬۰۰۰ ؋/)
   await page.getByRole('button', { name: /جزئیات و تحلیل کامل.*بازکردن/ }).click()
   const partnerReport = page.getByText('شریک الف', { exact: false }).filter({ hasText: /۱۷/ }).first().locator('../..')
   await partnerReport.getByRole('button', { name: '＋ سرمایه‌گذاری' }).click()
@@ -140,7 +132,8 @@ try {
   await page.getByRole('heading', { name: 'خانه', exact: true }).waitFor()
 
   // tap the month → still the month explanation
-  await hero.getByRole('button', { name: /^مفاد خالص این ماه/ }).click()
+  await open('راپورها')
+  await comparison.click()
   await page.getByRole('dialog').waitFor()
   await page.keyboard.press('Escape')
 

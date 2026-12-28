@@ -27,29 +27,33 @@ try {
     await window.addExpense(prevStart + 3_600_000, 500)
   })
   await page.getByRole('heading', { name: 'خانه' }).waitFor()
-  const card = page.getByRole('button', { name: /مفاد خالص این ماه .* از کجا آمد/ })
-  assert.match(await card.innerText(), /▼ ۲٬۲۰۰ ؋ زیان[\s\S]*مفاد فروش\s*۸۰۰ ؋[\s\S]*مصرف\s*۳٬۰۰۰ ؋[\s\S]*▼ ۱٬۷۰۰ ؋ کمتر/)
-  const alert = page.getByRole('button').filter({ hasText: 'مصرف این ماه از مفاد بیشتر شده' })
-  assert.match(await alert.innerText(), /ترانسپورت/)
+  const reports = page.getByRole('button', { name: 'راپورها', exact: true })
+  await reports.click()
+  const card = page.getByRole('button', { name: /مقایسه با ماه گذشته و هدف ماهانه/ })
+  assert.match(await card.innerText(), /مصرف این ماه .*۳٬۰۰۰ ؋.*۸۰۰ ؋.*ترانسپورت/)
   await page.screenshot({ path: `${shots}/home-danger-390.png`, fullPage: true })
 
   // Steps in the window add up to the card.
   await card.click()
+  assert.match(await page.getByRole('region', { name: 'مقایسه', exact: true }).innerText(), /۱٬۷۰۰ ؋/)
   const steps = await page.getByRole('region', { name: 'مفاد قدم‌به‌قدم' }).innerText()
   assert.match(steps, /قیمت فروش اجناس\s*۱٬۸۰۰ ؋[\s\S]*−۱٬۰۰۰ ؋[\s\S]*مفاد فروش\s*۸۰۰ ؋[\s\S]*مصارف تجارت\s*−۳٬۰۰۰ ؋[\s\S]*مفاد خالص\s*[\u200e−-]*۲٬۲۰۰ ؋/)
   await page.locator('dialog[open]').getByRole('button', { name: 'راپور کامل' }).click()
   // Reports «این ماه» shows the very same net profit.
   await page.getByRole('heading', { name: 'راپورها' }).waitFor()
-  const reportNet = await page.getByText('مفاد خالص', { exact: true }).first().locator('..').innerText()
+  const reportNet = await page.getByRole('region', { name: 'مفاد', exact: true }).innerText()
   assert.match(reportNet, /۲٬۲۰۰ ؋/)
 
   // A big sale turns the month positive; expenses are still 6× last month → yellow warning.
   await page.evaluate(() => window.sell(20, 1500))
   await page.locator('nav').getByRole('button', { name: 'خانه', exact: true }).click()
   // 800 + 20 × 1,000 = 20,800 profit − 3,000 = 17,800; vs −500 → ▲ 18,300.
-  assert.match(await card.innerText(), /۱۷٬۸۰۰ ؋[\s\S]*▲ ۱۸٬۳۰۰ ؋ بیشتر/)
-  const warn = page.getByRole('button').filter({ hasText: 'مصرف این ماه بالا رفته' })
-  assert.match(await warn.innerText(), /۵۰۰٪ بیشتر از همین وقت ماه گذشته/)
+  await reports.click()
+  assert.match(await card.innerText(), /۵۰۰٪ بیشتر از همین وقت ماه گذشته/)
+  await card.click()
+  assert.match(await page.getByRole('region', { name: 'مفاد قدم‌به‌قدم' }).innerText(), /۱۷٬۸۰۰ ؋/)
+  assert.match(await page.getByRole('region', { name: 'مقایسه', exact: true }).innerText(), /۱۸٬۳۰۰ ؋/)
+  await page.keyboard.press('Escape')
   await page.screenshot({ path: `${shots}/home-warning-390.png`, fullPage: true })
 
   // Staff visibility is covered in navigation-roles-e2e (a real staff session).

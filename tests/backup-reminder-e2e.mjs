@@ -18,7 +18,7 @@ const setting = (key) => page.evaluate(async (k) => (await (await import('/src/d
 // «باید بیاید» یعنی صبر تا بیاید؛ «نباید بیاید» یعنی بعد از رسیدن داده‌های صفحه هنوز نیست
 const expectCard = async () => { await card().waitFor() }
 const expectNoCard = async () => {
-  await page.getByRole('region', { name: 'پول شما کجاست' }).getByRole('button').first().waitFor()
+  await page.getByRole('region', { name: 'وضعیت تجارت' }).getByRole('button').first().waitFor()
   await page.waitForTimeout(700)
   assert.equal(await card().count(), 0, 'the backup card must not show')
 }

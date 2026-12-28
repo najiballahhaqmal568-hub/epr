@@ -28,12 +28,17 @@ try {
     const el = document.querySelector('.explain-card .rolling-number')
     const texts = new Set()
     let run = true
-    const watch = () => { texts.add(el.textContent); if (run) requestAnimationFrame(watch) }
+    let rolled = 0
+    const watch = () => {
+      texts.add(el.textContent)
+      rolled = Math.max(rolled, el.querySelectorAll('.roll-up').length)
+      if (run) requestAnimationFrame(watch)
+    }
     watch()
     await window.sell(2)
     await new Promise(r => setTimeout(r, 900))
     run = false
-    return { texts: [...texts], rolled: document.querySelectorAll('.explain-card .roll-up').length }
+    return { texts: [...texts], rolled }
   })
   assert.deepEqual(seen.texts.map(toLatin).sort(), ['2٬700 ؋', '900 ؋'].sort(), 'only the old and the new value were ever shown')
   assert.ok(seen.rolled > 0, 'changed digits rolled up')
