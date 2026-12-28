@@ -1,3 +1,5 @@
+import { readInventorySales } from '../lib/inventorySales'
+import InventorySalesReview from './inventory/InventorySalesReview'
 import CollectionsReport from './customers/CollectionsReport'
 import { expensesForPeriod } from '../lib/fixedExpenses'
 import { useAccountingDay } from '../lib/useAccountingDay'
@@ -6,7 +8,7 @@ import { productProfits, profitSummary } from '../lib/profit'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Variant } from '../db'
 import { summarizeSales } from '../lib/salesFigures'
-import { fmtNum, fmtMoney, ageLabel, startOfDay, startOfMonth, startOfYear, toDateInput, fromDateInput } from '../lib/format'
+import { fmtNum, fmtMoney, startOfDay, startOfMonth, startOfYear, toDateInput, fromDateInput } from '../lib/format'
 import { inputCls, Card, Skeleton } from '../components/ui'
 import DirectTradeWarning, { useDirectTradeReview } from '../components/DirectTradeWarning'
 import { commercialPurchaseLines, commercialSaleLines } from '../lib/commercialLines'
@@ -74,7 +76,8 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
   const payments = useLiveQuery(() => db.payments.where('date').between(from, to, true, true).filter((p) => !p.deleted).toArray(), [from, to])
   const returns = useLiveQuery(() => db.returns.where('date').between(from, to, true, true).filter((r) => !r.deleted).toArray(), [from, to])
   const variants = useLiveQuery(() => db.variants.filter((v) => !v.deleted).toArray(), [])
-  const products = useLiveQuery(() => db.products.filter((p) => !p.deleted).toArray(), [])
+  const stockSales = useLiveQuery(() => readInventorySales(today).catch(() => null), [today])
+  const slowest = stockSales?.slow.find(row => row.days! >= 60)
   const allSales = useLiveQuery(() => db.sales.filter((s) => !s.deleted).toArray(), [])
   // دورهٔ قبلی با همان طول — برای کارت مقایسه
   const prevSales = useLiveQuery(() => {
@@ -156,19 +159,6 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
   confirmedSales?.forEach((s) => commercialSaleLines(s).forEach((l) => bySize.set(l.size, (bySize.get(l.size) ?? 0) + l.qty)))
   const sizeRows = [...bySize.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
 
-  // جنس مرده: موجودی دارد ولی در ۶۰ روز اخیر فروش نداشته
-  const cutoff = now - 60 * 86400000
-  const soldRecently = new Set<number>()
-  allSales?.filter((s) => s.date >= cutoff).forEach((s) => s.lines.forEach((l) => soldRecently.add(l.variantId)))
-  const productMap = new Map(products?.map((p) => [p.id!, p]))
-  // کهنه‌ترین اول: جنسی که مدت بیشتری خوابیده، فوری‌تر است
-  const deadStock = (variants ?? [])
-    .filter((v) => v.stockQty > 0 && !soldRecently.has(v.id!))
-    .map((v) => ({ v, p: productMap.get(v.productId) }))
-    .sort((a, b) => (a.v.lastPurchaseAt ?? Infinity) - (b.v.lastPurchaseAt ?? Infinity))
-    .slice(0, 10)
-
-
   return (
     <div className="p-4">
       <div className="page-heading">
@@ -222,8 +212,8 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
         {topProducts[0] && <ResultRow label="پرفروش‌ترین جنس" name={topProducts[0][0]} value={`${fmtNum(topProducts[0][1].qty)} جوړه`} />}
         {topProfitProduct && <ResultRow label="بیشترین مفاد فروش" name={topProfitProduct[0]} value={fmtMoney(topProfitProduct[1].profit)} />}
         {belowCostLoss > 0 && <ResultRow label="فروش زیر قیمت" name="نیاز به بررسی" value={fmtMoney(belowCostLoss)} danger />}
-        {deadStock[0] && <ResultRow label="جنس کم‌حرکت" name={`${deadStock[0].p?.name ?? ''} ${deadStock[0].v.size}`.trim()} value={`${fmtNum(deadStock[0].v.stockQty)} جوړه`} />}
-        {!topProducts[0] && !deadStock[0] && <p className="py-5 text-center text-sm text-slate-400">برای این دوره هنوز نتیجه‌ای نیست.</p>}
+        {slowest && <ResultRow label="جنس کم‌حرکت در گدام" name={`${slowest.name} ${slowest.variant.size} ${slowest.variant.color}`} value={`${fmtNum(slowest.variant.stockQty)} جوره`} />}
+        {!topProducts[0] && !slowest && <p className="py-5 text-center text-sm text-slate-400">برای این دوره هنوز نتیجه‌ای نیست.</p>}
       </div>
 
       {productRows.length > 0 && <section aria-label="مفاد هر جنس" className="surface mb-4 p-4">
@@ -277,7 +267,7 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
 
           {sizeRows.length > 0 && <Card><p className="mb-2 font-bold text-slate-700">پرفروش‌ترین سایزها</p>{sizeRows.map(([size, qty]) => <Row key={size} label={`سایز ${size}`} value={`${fmtNum(qty)} جوړه`} />)}</Card>}
           <Card><p className="mb-2 font-bold text-slate-700">پرفروش‌ترین اجناس دوره</p>{topProducts.length === 0 && <p className="text-sm text-slate-400">فروشی در این دوره نیست.</p>}{topProducts.map(([name, data]) => <Row key={name} label={name} value={`${fmtNum(data.qty)} جوړه`} sub={fmtMoney(data.revenue)} />)}</Card>
-          <Card><p className="mb-2 font-bold text-slate-700">جنس مرده — ۶۰ روز بدون فروش</p>{deadStock.length === 0 && <p className="text-sm text-slate-400">جنس مرده‌ای نیست.</p>}{deadStock.map(({ v, p }) => <Row key={v.id} label={`${p?.name ?? ''} ${v.size} ${v.color}`} value={`${fmtNum(v.stockQty)} جوړه`} sub={`در گدام: ${ageLabel(v.lastPurchaseAt)} · ارزش: ${fmtMoney(v.stockQty * v.purchasePrice)}`} />)}</Card>
+          <InventorySalesReview inReports preview={stockSales} />
         </>
       )}
     </div>

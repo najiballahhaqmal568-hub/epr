@@ -1,3 +1,4 @@
+import InventorySalesReview from './inventory/InventorySalesReview'
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, type Product, type Variant } from '../db'
@@ -179,6 +180,8 @@ export default function Inventory({
           خرید مجدد {reorderCount > 0 && `(${fmtNum(reorderCount)})`}
         </button>
         </div>
+
+      {!accessFlags.isStaff && <InventorySalesReview />}
 
       <div className="inventory-search-row">
         <input
