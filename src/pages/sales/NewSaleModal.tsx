@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Sale, type SaleLine, type Variant, type Product } from '../../db'
+import CustomerModal from '../customers/CustomerModal'
+import PromiseDateField, { usePromiseDate } from '../customers/PromiseDateField'
+import { matchesPhone } from '../../lib/customerContact'
+import { db, type Customer, type Sale, type SaleLine, type Variant, type Product } from '../../db'
 import { addSale, addSaleWithShipping, payExpenseWithGoods, type SaleShippingInput } from '../../lib/ops'
 import { ShippingEditor } from './SaleShipping'
 import { fmtNum, fmtMoney, parseNum } from '../../lib/format'
@@ -79,7 +82,8 @@ export function NewSaleModal({
   const [paidTouched, setPaidTouched] = useState(draft?.paidTouched ?? false)
   const [discountStr, setDiscountStr] = useState(draft?.discountStr ?? '')
   const [showDiscount, setShowDiscount] = useState(Boolean(draft?.discountStr))
-  const [promise, setPromise] = useState(draft?.promise ?? '')
+  const paymentDate = usePromiseDate(draft?.promise ?? '')
+  const promise = paymentDate.value
   const [keypadOpen, setKeypadOpen] = useState(false)
   /** «مصرف دکان»: کفش بابت مزد کار — نه پول به صندوق، نه قرض مشتری */
   const [expenseMode, setExpenseMode] = useState(false)
@@ -95,7 +99,7 @@ export function NewSaleModal({
   const taps = useRef(0)
   // صفحهٔ دفتر فزیکی — با انتخاب مشتری، صفحهٔ فعلی خودش پیشنهاد می‌شود
   const [bookPage, setBookPage] = useState(draft?.bookPage ?? '')
-  const [pageTouched, setPageTouched] = useState(false)
+  const [newCustomer, setNewCustomer] = useState(false)
   const [search, setSearch] = useState('')
   // بوتی که با عکس پیدا و لمس شد و بیش از یک سایز موجود دارد — کارتش باز می‌ماند تا سایز انتخاب شود
   const [photoPick, setPhotoPick] = useState<number | null>(null)
@@ -208,17 +212,17 @@ export function NewSaleModal({
   }
 
   const selectedCustomer = customers?.find((c) => c.id === customerId)
-  const custMatches =
-    custSearch.trim() && customers
-      ? customers.filter((c) => `${c.name} ${c.phone ?? ''}`.includes(custSearch.trim())).slice(0, 8)
-      : []
+  const query = custSearch.trim()
+  const custMatches = query && customers
+    ? customers.filter(c => c.name.includes(query) || c.fatherName?.includes(query) || matchesPhone(c.phone, query)).slice(0, 8)
+    : []
 
-  async function quickAddCustomer() {
-    const name = custSearch.trim()
-    if (!name) return
-    const id = (await db.customers.add({ name, type: saleType, balance: 0, createdAt: Date.now() })) as number
-    setCustomerId(id)
+  function selectCustomer(c: Customer, terms?: { bookPage: string; promise: string }) {
+    setCustomerId(c.id!)
     setCustSearch('')
+    setBookPage(terms?.bookPage ?? c.bookPage?.trim() ?? '')
+    if (terms) paymentDate.reset(terms.promise)
+    setError('')
   }
 
   const lineCost = (l: SaleLine) => variants?.find((v) => v.id === l.variantId)?.purchasePrice ?? 0
@@ -332,6 +336,7 @@ export function NewSaleModal({
 
   async function save(cashOnly = false) {
     if (pendingRef.current) return
+    if (!cashOnly && remainder > 0 && paymentDate.invalid) return setError('روز وعدهٔ پرداخت را دوباره انتخاب کنید.')
     const form = { lines, variants, saleType, customerId, shipping, subtotal, discountStr, paidStr, paidTouched, cashOnly }
     const refusal = checkoutRefusal(form)
     if (refusal) {
@@ -678,6 +683,7 @@ export function NewSaleModal({
         <div className="mb-3 flex items-center justify-between rounded-xl bg-teal-50 p-2.5">
           <div>
             <p className="font-bold text-teal-800">{selectedCustomer.name}</p>
+            {selectedCustomer.phone && <p dir="ltr" className="text-right text-sm">{selectedCustomer.phone}</p>}
             {selectedCustomer.balance > 0 && (
               <p className="text-xs text-red-600">قرض فعلی: {fmtMoney(selectedCustomer.balance)}</p>
             )}
@@ -686,7 +692,9 @@ export function NewSaleModal({
             className="rounded-full bg-white px-3 py-1 text-sm font-bold text-slate-500"
             onClick={() => {
               setCustomerId('')
-              setShowCust(false)
+              setBookPage('')
+              paymentDate.reset('')
+              setShowCust(true)
             }}
             aria-label="حذف مشتری"
           >
@@ -712,19 +720,15 @@ export function NewSaleModal({
           </button>
         </div>
       )}
-      {!selectedCustomer && custSearch.trim() && (
+      {!selectedCustomer && showCust && (
         <div className="-mt-2 mb-3 overflow-hidden rounded-xl border border-slate-200">
           {custMatches.map((c) => (
             <button
               key={c.id}
-              onClick={() => {
-                setCustomerId(c.id!)
-                setCustSearch('')
-                if (!pageTouched) setBookPage(c.bookPage?.trim() ?? '')
-              }}
+              onClick={() => selectCustomer(c)}
               className="flex w-full items-center justify-between border-b border-slate-100 bg-white px-3 py-2 text-right last:border-0 active:bg-teal-50"
             >
-              <span>{c.name}</span>
+              <span>{c.name}{c.fatherName && <small className="block">فرزند {c.fatherName}</small>}</span>
               {c.balance > 0 ? (
                 <span className="text-xs text-red-600">قرض: {fmtMoney(c.balance)}</span>
               ) : (
@@ -732,8 +736,8 @@ export function NewSaleModal({
               )}
             </button>
           ))}
-          <button onClick={() => void quickAddCustomer()} className="w-full bg-teal-50 px-3 py-2 text-right font-bold text-teal-800">
-            ＋ مشتری جدید: «{custSearch.trim()}»
+          <button type="button" onClick={() => setNewCustomer(true)} className="w-full bg-teal-50 px-3 py-2 text-right font-bold text-teal-800">
+            ＋ مشتری جدید{query && ' «' + query + '»'}
           </button>
         </div>
       )}
@@ -835,19 +839,12 @@ export function NewSaleModal({
             <input
               className={inputCls}
               value={bookPage}
-              onChange={(e) => {
-                setPageTouched(true)
-                setBookPage(e.target.value)
-              }}
+              onChange={e => setBookPage(e.target.value)}
               placeholder={selectedCustomer?.bookPage?.trim() ? `صفحهٔ فعلی: ${selectedCustomer.bookPage.trim()}` : 'مثلاً ۱۲'}
             />
           </Field>
         )}
-        {remainder > 0 && (
-          <Field label="وعدهٔ پرداخت (اختیاری)">
-            <input type="date" className={inputCls} value={promise} onChange={(e) => setPromise(e.target.value)} />
-          </Field>
-        )}
+        {remainder > 0 && <PromiseDateField promise={paymentDate} />}
         {remainder < 0 && <p className="sale-change" role="status"><span>بازگشت به مشتری</span><strong>{fmtMoney(-remainder)}</strong></p>}
         </>}
       </div>
@@ -920,6 +917,8 @@ export function NewSaleModal({
       </section>
       </div>
       </fieldset>
+      {newCustomer && <CustomerModal customer={null} defaultType={saleType} onClose={() => setNewCustomer(false)}
+        checkout={{ search: query, credit: remainder > 0, promise, select: selectCustomer }} />}
       {pickerFor != null &&
         (() => {
           const p = productMap.get(pickerFor)

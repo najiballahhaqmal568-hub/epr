@@ -4,6 +4,11 @@ import { localApp } from './local-app.mjs'
 const app = await localApp()
 const { page } = app
 const errors = []
+const promiseInMizan = async day => {
+  await page.getByLabel('سال وعدهٔ پرداخت').selectOption('1405')
+  await page.getByLabel('ماه وعدهٔ پرداخت').selectOption('7')
+  await page.getByLabel('روز وعدهٔ پرداخت').selectOption(day)
+}
 page.on('pageerror', error => errors.push(error.message))
 try {
   await page.evaluate(async () => {
@@ -45,7 +50,7 @@ try {
   await page.getByPlaceholder('جستجوی نام یا تلفن مشتری...').fill('آزمایشی')
   await page.getByRole('button', { name: 'مشتری آزمایشی', exact: true }).click()
   await page.getByLabel('صفحهٔ دفتر (این قرض در کدام ورق نوشته شد)', { exact: true }).fill('25')
-  await page.getByLabel('وعدهٔ پرداخت (اختیاری)', { exact: true }).fill('2026-10-10')
+  await promiseInMizan('18')
   await page.getByRole('button', { name: 'نقد و قرض', exact: true }).click()
   await page.getByLabel('مبلغ دریافتی (نقد)', { exact: true }).fill('300')
   await page.getByRole('button', { name: /افزودن تخفیف/ }).click()
@@ -80,14 +85,14 @@ try {
   await page.getByText(/فروش ثبت شد/).first().waitFor()
   assert.deepEqual(await page.evaluate(() => window.result()), { stock: 18, cash: 1200, debt: 550, sales: 2 })
   const last = await page.evaluate(async () => (await (await import('/src/db.ts')).db.sales.toArray()).at(-1))
-  assert.equal(last.bookPage, '25'); assert.equal(last.discount, 50); assert.ok(last.promiseDate)
+  assert.equal(last.bookPage, '25'); assert.equal(last.discount, 50); assert.equal(last.promiseDate, Date.parse('2026-10-10T12:00:00+04:30'))
   assert.equal(await page.getByRole('dialog').count(), 0)
   await page.getByRole('button', { name: 'فروش بعدی', exact: true }).click()
   await add(); await payment()
   await page.getByRole('button', { name: 'قرض', exact: true }).click()
   await page.getByPlaceholder('جستجوی نام یا تلفن مشتری...').fill('آزمایشی')
   await page.getByRole('button').filter({ hasText: /^مشتری آزمایشی/ }).click()
-  await page.getByLabel('وعدهٔ پرداخت (اختیاری)', { exact: true }).fill('2026-10-11')
+  await promiseInMizan('19')
   await page.getByRole('button', { name: 'ثبت فروش', exact: true }).click()
   await page.getByText(/فروش ثبت شد/).first().waitFor()
   assert.deepEqual(await page.evaluate(() => window.result()), { stock: 17, cash: 1200, debt: 1450, sales: 3 }, 'full credit posts no cash')

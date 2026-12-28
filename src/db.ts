@@ -71,6 +71,9 @@ export interface Variant extends Synced {
 export interface Customer extends Synced {
   id?: number
   name: string
+  fatherName?: string
+  address?: string
+  note?: string
   phone?: string
   type: 'retail' | 'wholesale'
   /** نام خانواده — اعضای یک خانواده در دفتر قرض پرچون یکجا دیده می‌شوند */

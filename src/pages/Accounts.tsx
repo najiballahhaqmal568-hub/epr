@@ -1,3 +1,4 @@
+import { matchesPhone } from '../lib/customerContact'
 import CollectionsReport from './customers/CollectionsReport'
 import { balanceToday } from '../lib/fixedExpenses'
 import { useAccountingDay } from '../lib/useAccountingDay'
@@ -27,7 +28,11 @@ export default function Accounts({ openCustomers, openPurchases, openExpenses }:
     ]
   }, [today])
   const labels: Record<string, string> = { customer: 'مشتری', supplier: 'تأمین‌کننده', sarraf: 'صراف', lender: 'قرض‌دهنده', expenseCreditor: 'طلبکار مصارف' }
-  const visible = accounts?.filter(a => (a.person.name + ' ' + (a.person.phone ?? '')).toLowerCase().includes(search.trim().toLowerCase()))
+  const query = search.trim().toLowerCase()
+  const visible = accounts?.filter(({ person }) =>
+    (person.name + ' ' + (person.phone ?? '')).toLowerCase().includes(query) ||
+    ('fatherName' in person && person.fatherName?.toLowerCase().includes(query)) || matchesPhone(person.phone, query)
+  )
   const account = accounts?.find(a => a.key === selected)
   // دو گروه: اول آنچه باید بگیریم، بعد آنچه باید بدهیم؛ هر گروه بزرگ‌ترین عدد اول؛ تصفیه‌ها آخر
   const groups: { side: Side; rows: NonNullable<typeof visible> }[] = (['receive', 'pay', 'settled'] as Side[]).map(side => ({

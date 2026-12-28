@@ -16,15 +16,18 @@ export function useContractDate(initial: 'today' | 'unset' | number) {
   return { parts, days, date, setParts }
 }
 
-export function ContractDateField({ label, field }: { label: string; field: ReturnType<typeof useContractDate> }) {
+export function ContractDateField({ label, field, emptyLabel }: { label: string; field: ReturnType<typeof useContractDate>; emptyLabel?: string }) {
   const { parts, days, setParts } = field
   const currentYear = jalaliDateParts(Date.now()).y
+  // Keep the empty option selectable when an optional date becomes invalid.
+  const invalidOptional = Boolean(emptyLabel && parts.d > days.length)
   return <fieldset className="mb-3 min-w-0">
     <legend className="field-label">{label} (هجری شمسی)</legend>
-    <div className="grid grid-cols-[0.8fr_1.2fr_1fr] gap-1.5">
-      <select aria-label={'روز ' + label} className={inputCls} value={field.date === undefined ? 0 : parts.d}
+    <div className={emptyLabel ? 'grid grid-cols-[1.2fr_1fr_1fr] gap-1 [&_select]:px-1' : 'grid grid-cols-[0.8fr_1.2fr_1fr] gap-1.5'}>
+      <select aria-label={'روز ' + label} className={inputCls} value={invalidOptional ? -1 : field.date === undefined ? 0 : parts.d}
         onChange={e => setParts({ ...parts, d: Number(e.target.value) })}>
-        <option disabled value={0}>روز</option>
+        {invalidOptional && <option disabled value={-1}>روز</option>}
+        <option disabled={!emptyLabel} value={0}>{emptyLabel ?? 'روز'}</option>
         {days.map((day, i) => <option key={day} value={i + 1}>{fmtNum(i + 1)}</option>)}
       </select>
       <select aria-label={'ماه ' + label} className={inputCls} value={parts.m}

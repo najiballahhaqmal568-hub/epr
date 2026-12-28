@@ -1,3 +1,4 @@
+import { matchesPhone } from '../lib/customerContact'
 import CollectionsReport from './customers/CollectionsReport'
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -41,7 +42,8 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
     (c) =>
       !search ||
       c.name.includes(search) ||
-      (c.phone ?? '').includes(search) ||
+      c.fatherName?.includes(search) ||
+      matchesPhone(c.phone, search) ||
       (c.family ?? '').includes(search) ||
       // «۱۲» بنویسید تا ببینید کدام مشتری‌ها در آن صفحهٔ دفتر اند
       (Boolean(c.bookPage?.trim()) && toLatinDigits(c.bookPage!).includes(toLatinDigits(search)))

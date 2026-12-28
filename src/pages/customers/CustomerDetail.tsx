@@ -93,6 +93,16 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
         )}
       </div>
 
+      {(c.fatherName || c.phone || c.address || c.note || c.family) && (
+        <details className="surface mb-3 p-3 text-sm leading-7 [overflow-wrap:anywhere]">
+          <summary className="cursor-pointer font-bold">مشخصات مشتری</summary>
+          {c.fatherName && <p>نام پدر · {c.fatherName}</p>}
+          {c.phone && <p>تیلفون · <bdi dir="ltr">{c.phone}</bdi></p>}
+          {c.address && <p>آدرس · {c.address}</p>}
+          {c.family && <p>خانواده · {c.family}</p>}
+          {c.note && <p className="whitespace-pre-wrap">یادداشت · {c.note}</p>}
+        </details>
+      )}
       <CollectionsReport customer={c} />
       {pages.some((p) => p.page) && (
         <details className="mb-3 rounded-xl border border-slate-200 bg-white p-3">
