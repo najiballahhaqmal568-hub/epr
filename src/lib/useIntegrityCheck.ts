@@ -1,42 +1,29 @@
 import { useEffect, useState } from 'react'
-import { db, accessFlags } from '../db'
-import { toDateInput } from './format'
-import { runIntegrityCheck, type IntegrityReport } from './integrity'
+import { runAccountReview } from './accountReview'
+import { useAccountingDay } from './useAccountingDay'
 
-/**
- * کنترل خودکار روزانهٔ حساب‌ها.
- * روزی یک بار عددهای ذخیره‌شده را با اسناد مقایسه می‌کند و اگر جایی نخواند خبر می‌دهد.
- * در حالت «فقط مشاهده» اجرا نمی‌شود.
- */
-export function useIntegrityCheck() {
-  const [report, setReport] = useState<IntegrityReport | null>(null)
-  const [dismissed, setDismissed] = useState(false)
+// Check once after the owner opens the app and on a new accounting day.
+// Never put balances, alerts or a "checked" marker in the shop's records.
+export function useIntegrityCheck(owner: string | null) {
+  const day = useAccountingDay()
+  const [dismissed, setDismissed] = useState<{ owner: string | null; day: number } | null>(null)
+  const [alert, setAlert] = useState<{ owner: string; day: number; count: number } | null>(null)
 
   useEffect(() => {
+    setAlert(null)
+    if (!owner) return
     let cancelled = false
     const timer = setTimeout(async () => {
       try {
-        if (accessFlags.readOnly) return
-        const today = toDateInput(Date.now())
-        const last = (await db.settings.get('integrityCheckedOn'))?.value
-        if (last === today) return
-        const rep = await runIntegrityCheck()
-        await db.settings.put({ key: 'integrityCheckedOn', value: today })
-        if (!cancelled && rep.mismatches.length > 0) setReport(rep)
+        const { issueCount } = await runAccountReview()
+        if (!cancelled && issueCount) setAlert({ owner, day, count: issueCount })
       } catch {
-        /* کنترل نباید جلوی کار روزمره را بگیرد */
+        // A failed background check must not interrupt sales. Manual review shows errors.
       }
-      // بعد از باز شدن اپ اجرا شود تا شروع کند نشود
     }, 4000)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [])
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [owner, day])
 
-  return {
-    show: Boolean(report) && !dismissed,
-    count: report?.mismatches.length ?? 0,
-    dismiss: () => setDismissed(true)
-  }
+  const count = dismissed?.owner === owner && dismissed.day === day ? 0 : alert && alert.owner === owner && alert.day === day ? alert.count : 0
+  return { show: count > 0, count, dismiss: () => setDismissed({ owner, day }) }
 }

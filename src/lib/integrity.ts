@@ -64,21 +64,26 @@ export function computeSupplierBalances(purchases: Purchase[], payments: Payment
 
 const near = (a: number, b: number) => Math.abs(a - b) < 0.5
 
-/** اجرای کامل کنترل روی دیتابیس */
-export async function runIntegrityCheck(): Promise<IntegrityReport> {
-  const live = <T extends { deleted?: boolean }>(rows: T[]) => rows.filter((r) => !r.deleted)
+// The extended review also needs reversed documents to check their cash entries.
+export async function readIntegrityBooks() {
   const [sales, purchases, payments, expenses, adjustments, returns, variants, customers, suppliers, products] = await Promise.all([
-    db.sales.toArray().then(live),
-    db.purchases.toArray().then(live),
-    db.payments.toArray().then(live),
-    db.expenses.toArray().then(live),
-    db.adjustments.toArray().then(live),
-    db.returns.toArray().then(live),
-    db.variants.toArray().then(live),
-    db.customers.toArray().then(live),
-    db.suppliers.toArray().then(live),
-    db.products.toArray()
+    db.sales.toArray(), db.purchases.toArray(), db.payments.toArray(), db.expenses.toArray(),
+    db.adjustments.toArray(), db.returns.toArray(), db.variants.toArray(), db.customers.toArray(),
+    db.suppliers.toArray(), db.products.toArray()
   ])
+  return { sales, purchases, payments, expenses, adjustments, returns, variants, customers, suppliers, products }
+}
+
+export async function runIntegrityCheck(): Promise<IntegrityReport> {
+  return inspectIntegrity(await readIntegrityBooks())
+}
+
+export function inspectIntegrity(books: Awaited<ReturnType<typeof readIntegrityBooks>>): IntegrityReport {
+  const live = <T extends { deleted?: boolean }>(rows: T[]) => rows.filter(r => !r.deleted)
+  const { products } = books
+  const sales = live(books.sales), purchases = live(books.purchases), payments = live(books.payments)
+  const expenses = live(books.expenses), adjustments = live(books.adjustments), returns = live(books.returns)
+  const variants = live(books.variants), customers = live(books.customers), suppliers = live(books.suppliers)
 
   const productName = new Map(products.map((p) => [p.id!, p.name]))
   const label = (v: Variant) => `${productName.get(v.productId) ?? 'جنس'} ${v.size} ${v.color}`.trim()

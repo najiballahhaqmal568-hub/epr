@@ -21,6 +21,10 @@ for (const role of ['staff', 'viewer']) {
     await page.getByRole('navigation').getByRole('button', { name: 'خانه', exact: true }).click()
     await page.getByRole('heading', { name: 'خانه', exact: true }).waitFor()
     assert.equal(await page.getByRole('button', { name: 'بررسی مالی دکان' }).count(), 0, role + ' must not see the financial review')
+    await page.getByRole('navigation').getByRole('button', { name: 'بیشتر', exact: true }).click()
+    assert.equal(await page.getByRole('button', { name: /^کنترل حساب‌ها/, includeHidden: true }).count(), 0)
+    assert.doesNotMatch(await page.locator('main').textContent(), /بررسی صحت حساب‌ها|کنترل حساب‌ها/)
+    await page.getByRole('navigation').getByRole('button', { name: 'خانه', exact: true }).click()
     if (role === 'staff') {
       assert.doesNotMatch(await page.locator('main').innerText(), /مفاد:|راپور کامل|مفاد خالص این ماه|مصرف این ماه|مصرف از مفاد/)
       await page.getByRole('navigation').getByRole('button', { name: 'بیشتر', exact: true }).click()

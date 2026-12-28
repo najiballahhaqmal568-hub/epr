@@ -57,6 +57,8 @@ function Review({ today, promiseToday, close, visit }: { today: number; promiseT
   const active = selected ?? groups.find(g => report?.[g.key].length)?.key ?? 'debt'
   const group = groups.find(g => g.key === active)!
   return <Modal title="بررسی مالی دکان" onClose={close}>
+    <button className="mb-3 min-h-11 w-full rounded-xl bg-[var(--action-tint)] px-3 font-bold text-[var(--action)]"
+      onClick={() => visit('integrity')}>بررسی صحت حساب‌ها</button>
     {report === undefined ? <p role="status">اسناد دکان بررسی می‌شود…</p> : report === null ?
       <div role="alert">بررسی کامل نشد. <button className={action} onClick={() => setRetry(n => n + 1)}>کوشش دوباره</button></div> :
       <div className="[overflow-wrap:anywhere]">

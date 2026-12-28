@@ -3,7 +3,7 @@ import { Icon, type IconName } from '../components/Icon'
 
 export type MoreTarget = 'dashboard' | 'inventory' | 'purchases' | 'expenses' | 'reports' | `settings:${Exclude<SettingsSection, 'all'>}`
 
-export default function More({ goTo, isStaff, pendingExpenseCount = 0 }: { goTo: (target: MoreTarget) => void; isStaff?: boolean; pendingExpenseCount?: number }) {
+export default function More({ goTo, isStaff, canReview, pendingExpenseCount = 0 }: { goTo: (target: MoreTarget) => void; isStaff?: boolean; canReview: boolean; pendingExpenseCount?: number }) {
   const itemClass =
     'management-row'
 
@@ -42,7 +42,7 @@ export default function More({ goTo, isStaff, pendingExpenseCount = 0 }: { goTo:
           <summary className="font-bold text-slate-700">تنظیمات پیشرفته</summary>
           <div className="mt-3">
             {item('settings:year', 'شروع سال مالی', 'فقط یک‌بار هنگام آماده‌کردن حساب‌ها')}
-            {item('settings:integrity', 'کنترل حساب‌ها', 'مقایسهٔ رقم‌ها با سندها')}
+            {canReview && item('settings:integrity', 'کنترل حساب‌ها', 'بررسی صحت حساب‌ها و تفاوت دارایی با سرمایه')}
             {item('settings:danger', 'منطقهٔ خطر', 'ریست این دستگاه یا تمام معلومات', 'border-red-200 bg-red-50')}
           </div>
         </details>

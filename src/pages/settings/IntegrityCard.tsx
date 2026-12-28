@@ -1,103 +1,104 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { fmtNum, fmtMoney, fmtDate } from '../../lib/format'
 import { Card, PrimaryBtn } from '../../components/ui'
-import { runIntegrityCheck, fixMismatches, type IntegrityReport, type Mismatch } from '../../lib/integrity'
-import { accessFlags, db } from '../../db'
-import { overpaidSales, type OverpaidSale } from '../../lib/overpaid'
-import { overReturnedSales, type OverReturnedSale } from '../../lib/returns'
+import { fixMismatches, type Mismatch } from '../../lib/integrity'
+import { runAccountReview, type AccountReview } from '../../lib/accountReview'
+import { accessFlags } from '../../db'
+import ReviewSummary from './ReviewSummary'
 
-/** کنترل حساب‌ها: مقایسهٔ عددهای ذخیره‌شده با اسناد و اصلاح اختلاف */
+const guidance = {
+  variant: 'خرید، فروش، برگشتی و آخرین شمارش این سایز را بررسی کنید.',
+  cost: 'قیمت خرید و مصارف رسیدن این جنس را بررسی کنید.',
+  customer: 'فروش قرضی، رسید پول و برگشتی مشتری را ببینید.',
+  supplier: 'خرید قرضی، حواله، مصرف قرضی و پرداخت‌های این شخص را ببینید.'
+}
+const price = new Intl.NumberFormat('fa-AF', { maximumFractionDigits: 3 })
+function unit(m: Mismatch, n: number) {
+  return m.kind === 'variant' ? fmtNum(n) + ' جوره' : m.kind === 'cost' ? price.format(n) + ' ؋' : fmtMoney(n)
+}
+
 function IntegrityCard() {
-  const [report, setReport] = useState<IntegrityReport | null>(null)
-  const [overpaid, setOverpaid] = useState<OverpaidSale[]>([])
-  const [overReturned, setOverReturned] = useState<OverReturnedSale[]>([])
-  const [busy, setBusy] = useState(false)
+  const [report, setReport] = useState<AccountReview | null>(null)
+  const [busy, setBusy] = useState(true)
   const [msg, setMsg] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const overpaid = report?.overpaid ?? []
+  const overReturned = report?.overReturned ?? []
 
-  async function check() {
+  useEffect(() => {
+    let cancelled = false
     setBusy(true)
-    setMsg('')
-    try {
-      setReport(await runIntegrityCheck())
-      const sales = await db.sales.toArray()
-      setOverpaid(overpaidSales(sales))
-      setOverReturned(overReturnedSales(sales, await db.returns.toArray()))
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e))
-    }
-    setBusy(false)
-  }
+    setReport(null)
+    runAccountReview().then(value => {
+      if (!cancelled) setReport(value)
+    }).catch(() => {
+      if (!cancelled) setMsg('بررسی کامل نشد. دوباره کوشش کنید.')
+    }).finally(() => {
+      if (!cancelled) setBusy(false)
+    })
+    return () => { cancelled = true }
+  }, [refresh])
 
   async function fixAll() {
-    if (!report) return
-    if (!confirm(`${fmtNum(report.mismatches.length)} عدد برابر جمع اسناد شود؟`)) return
+    if (!report || !report.mismatches.length || accessFlags.readOnly || accessFlags.isStaff) return
+    if (!confirm(`${fmtNum(report.mismatches.length)} رقم گدام و حساب اشخاص برابر جمع اسناد شود؟ صندوق و سرمایه تغییر نمی‌کند.`)) return
     setBusy(true)
     try {
       await fixMismatches(report.mismatches)
-      setReport(await runIntegrityCheck())
-      setMsg('اصلاح شد ✓')
+      setMsg('ارقام گدام و حساب اشخاص دوباره بررسی شد.')
+      setRefresh(n => n + 1)
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e))
-    } finally {
       setBusy(false)
     }
   }
 
-  const unit = (m: Mismatch) => (m.kind === 'variant' ? `${fmtNum(m.stored)} → ${fmtNum(m.computed)} جوړه` : `${fmtMoney(m.stored)} → ${fmtMoney(m.computed)}`)
   const kindLabel: Record<Mismatch['kind'], string> = {
     variant: 'موجودی گدام',
     customer: 'قرض مشتری',
-    supplier: 'حساب تأمین‌کننده',
+    supplier: 'حساب فروشنده یا طلبکار',
     cost: 'قیمت تمام‌شدهٔ جنس'
   }
 
   return (
     <Card>
-      <p className="mb-1 font-bold text-slate-800">🛡️ کنترل حساب‌ها</p>
-      <p className="mb-3 text-sm text-slate-500">
-        موجودی گدام و قرض‌ها را از روی خودِ اسناد (فروش، خرید، مرجوعی، پرداخت) دوباره حساب می‌کند و با عدد ثبت‌شده مقایسه
-        می‌کند. اپ این کار را روزی یک بار خودش انجام می‌دهد؛ اینجا هر وقت خواستید می‌توانید اجرا کنید.
+      <h2 className="mb-1 font-bold">بررسی صحت حساب‌ها</h2>
+      <p className="mb-3 text-sm leading-6 text-[var(--text-secondary)]">
+        اپ هر روز حساب‌ها را از روی سندها بررسی می‌کند. این بررسی هیچ رقمی را تغییر نمی‌دهد.
       </p>
 
       <button
-        onClick={() => void check()}
+        onClick={() => { setMsg(''); setRefresh(n => n + 1) }}
         disabled={busy}
         className="w-full rounded-xl bg-slate-800 py-3 font-bold text-white disabled:opacity-50"
       >
-        {busy ? 'در حال کنترل…' : 'اجرای کنترل'}
+        {busy ? 'در حال بررسی…' : 'اجرای کنترل'}
       </button>
 
-      {msg && <p className="mt-2 text-sm font-bold text-teal-700">{msg}</p>}
+      {msg && <p className="mt-2 text-sm font-bold">{msg}</p>}
 
       {report && (
         <div className="mt-3">
-          <p className="text-xs text-slate-400">
-            کنترل‌شده: {fmtNum(report.variants)} سایز و {fmtNum(report.parties)} حساب — {fmtDate(report.checkedAt)}
-          </p>
-
-          {report.mismatches.length === 0 ? (
-            <p className="mt-2 rounded-xl bg-teal-50 p-3 text-center font-bold text-teal-800">
-              ✅ همه چیز درست است — هر عدد با اسناد جور می‌آید
-            </p>
-          ) : (
+          <ReviewSummary report={report} />
+          {report.mismatches.length > 0 && (
             <>
-              <p className="mt-2 rounded-xl bg-amber-50 p-2.5 text-sm font-bold text-amber-800">
-                ⚠️ {fmtNum(report.mismatches.length)} عدد با اسناد نمی‌خواند
-              </p>
+              <h3 className="mt-4 font-bold">تفاوت با جمع اسناد</h3>
               {report.mismatches.map((m) => (
                 <div key={`${m.kind}${m.id}`} className="mt-2 rounded-xl bg-slate-50 p-2.5 text-sm">
                   <p className="font-bold text-slate-800">{m.name}</p>
                   <p className="text-xs text-slate-500">{kindLabel[m.kind]}</p>
-                  <p className="mt-1 text-slate-700">{unit(m)}</p>
+                  <p className="mt-1">ثبت‌شده {unit(m, m.stored)} · از روی اسناد {unit(m, m.computed)}</p>
+                  <p className="font-bold">تفاوت {unit(m, Math.abs(m.diff))} {m.diff > 0 ? 'بیشتر' : 'کمتر'}</p>
+                  <p className="mt-1 text-xs leading-5">{guidance[m.kind]}</p>
                 </div>
               ))}
               {!accessFlags.readOnly && (
                 <div className="mt-3">
                   <PrimaryBtn onClick={() => void fixAll()} disabled={busy}>
-                    اصلاح همه (عدد برابر اسناد شود)
+                    برابر کردن ارقام گدام و اشخاص با اسناد
                   </PrimaryBtn>
                   <p className="mt-1 text-xs text-slate-400">
-                    اگر جنس واقعاً کم یا زیاد شده (مثلاً گم شده)، به‌جای این از «شمارش گدام» استفاده کنید تا سند تعدیل ثبت شود.
+                    این دکمه صندوق و سرمایه را تغییر نمی‌دهد. اگر جنس واقعاً کم یا زیاد شده، از «شمارش گدام» استفاده کنید.
                   </p>
                 </div>
               )}

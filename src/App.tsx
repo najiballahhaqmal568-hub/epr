@@ -88,7 +88,9 @@ export default function App() {
     if (typeof t === 'string') setTab(t as TabId)
   }), [])
   const debtReminder = useDebtReminder()
-  const integrity = useIntegrityCheck()
+  const owner = auth === 'none' ? 'local' : typeof auth === 'object' && auth.role === 'owner' ? auth.shop_id : null
+  const integrity = useIntegrityCheck(unlocked && !passwordRecovery ? owner : null)
+  const [reviewBack, setReviewBack] = useState<'dashboard' | 'more'>('more')
 
   const openPurchases = (view: PurchaseView, back: 'inventory' | 'accounts', startNew = false) => {
     setPurchaseView(view)
@@ -99,6 +101,14 @@ export default function App() {
 
   const [reportsFrom, setReportsFrom] = useState<'more' | 'dashboard'>('more')
   const goTo = (target: string) => {
+    if (target === 'integrity') {
+      if (!owner) return
+      integrity.dismiss()
+      setReviewBack(tab === 'dashboard' ? 'dashboard' : 'more')
+      setSettingsSection('integrity')
+      setTab('settings')
+      return
+    }
     if (target.startsWith('sale:')) {
       const id = Number(target.slice('sale:'.length))
       if (Number.isInteger(id) && id > 0) setOpenSaleId(id)
@@ -154,6 +164,7 @@ export default function App() {
       ? 'accounts'
       : tab === 'purchases'
         ? 'inventory'
+        : tab === 'settings' && settingsSection === 'integrity' ? reviewBack
         : tab === 'partners' || tab === 'contracts' ? 'dashboard'
         : tab === 'expenses' || tab === 'settings' || tab === 'reports'
           ? 'more'
@@ -369,15 +380,11 @@ export default function App() {
           {integrity.show && (
             <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
               <span className="flex-1 text-sm font-bold">
-                کنترل حساب‌ها: {fmtNum(integrity.count)} عدد با اسناد نمی‌خواند
+                {fmtNum(integrity.count)} مورد در حساب دکان نیاز به بررسی دارد
               </span>
               <button
                 className="rounded-lg bg-white/20 px-3 py-1 text-sm font-bold"
-                onClick={() => {
-                  setSettingsSection('integrity')
-                  setTab('settings')
-                  integrity.dismiss()
-                }}
+                onClick={() => goTo('integrity')} aria-label="دیدن بررسی صحت حساب‌ها"
               >
                 دیدن
               </button>
@@ -458,8 +465,10 @@ export default function App() {
       {tab === 'more' && (
         <More
           isStaff={isStaff}
+          canReview={!!owner}
           pendingExpenseCount={reminder.show ? reminder.count : 0}
           goTo={(target) => {
+            if (target === 'settings:integrity') { goTo('integrity'); return }
             if (target === 'dashboard') { setTab('dashboard'); return }
             if (target === 'inventory') { setTab('inventory'); return }
             if (target === 'purchases') { openPurchases('history', 'inventory'); return }
@@ -494,7 +503,7 @@ export default function App() {
       )}
       {tab === 'expenses' && <Expenses openNew={openNewExpense} start={expensesStart} onBack={() => setTab(expensesBack)} />}
       {tab === 'customers' && <Customers onBack={() => setTab('accounts')} />}
-      {tab === 'settings' && <Settings section={settingsSection} onBack={() => setTab('more')} isStaff={isStaff || readOnly} onLogout={() => { try { sessionStorage.removeItem('epr_sale_working_v1') } catch { /* storage unavailable */ } setAuth('anon') }} />}
+      {tab === 'settings' && <Settings section={settingsSection} onBack={() => setTab(settingsSection === 'integrity' ? reviewBack : 'more')} isStaff={isStaff || readOnly} onLogout={() => { try { sessionStorage.removeItem('epr_sale_working_v1') } catch { /* storage unavailable */ } setAuth('anon') }} />}
       {(tab === 'partners' || tab === 'contracts') && !isStaff && (
         <div className="p-4">
           <div className="page-heading">
