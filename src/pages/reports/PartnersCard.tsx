@@ -2,7 +2,7 @@ import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db } from '../../db'
-import { fmtNum, fmtShare, fmtMoney, fmtDate, fmtDateShort, toDateInput, fromDateInput } from '../../lib/format'
+import { fmtShare, fmtMoney, fmtDate, fmtDateShort, toDateInput, fromDateInput } from '../../lib/format'
 import { Modal, Field, inputCls, PrimaryBtn, Card } from '../../components/ui'
 import { addPartnerWithdrawal, afn } from '../../lib/ops'
 import PartnershipDateField from '../../components/PartnershipDateField'
@@ -12,6 +12,7 @@ import { contractCapitalAdjustment, addPartner, setPartnerCapital, setYearStart,
 import { parseNum } from '../../lib/format'
 import { partnerTradingSummaries, partnershipProfitShares } from '../../lib/partnershipProfit'
 import Row from './Row'
+import { DailyShares, PartnerProfitDetails } from './PartnerProfitDetails'
 import PartnerShareModal from './PartnerShareModal'
 
 /**
@@ -20,7 +21,7 @@ import PartnerShareModal from './PartnerShareModal'
  * آخر سال: فایده = (گدام + صندوق + طلب مشتریان − قرض ما + برداشت‌ها) − سرمایه‌ها
  * و طبق فیصدی تقسیم و سال جدید شروع می‌شود.
  */
-export function PartnersCard({ netProfit }: { netProfit: number }) {
+export function PartnersCard({ showToday = false }: { showToday?: boolean }) {
   const [showAdd, setShowAdd] = useState(false)
   const [action, setAction] = useState<{ kind: 'capital' | 'withdraw' | 'share'; id: number; name: string } | null>(null)
   const [historyFor, setHistoryFor] = useState<string | null>(null)
@@ -113,6 +114,8 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
 
   return (
     <Card>
+      {showToday && partners && yearStart !== undefined && closedThrough !== undefined &&
+        <DailyShares partners={partners} day={today} openFrom={sharePeriodStart} />}
       <p className="mb-1 font-bold text-slate-700">شرکا و سرمایه</p>
       {start > 0 && <p className="mb-2 text-xs text-slate-400">شروع سال شراکت: {fmtDateShort(start)}</p>}
       {partners?.length === 0 && (
@@ -126,9 +129,9 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
         </div>
       )}
       {partners?.map((p, i) => (
-        <div key={p.id} className="mb-2 rounded-xl bg-slate-50 p-3">
-          <div className="flex items-center justify-between">
-            <p className="font-bold text-slate-800">
+        <article key={p.id} aria-label={p.name} className="mb-2 rounded-xl bg-slate-50 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <p className="break-words font-bold text-slate-800">
               {p.name} <span className="text-xs font-normal text-teal-700">({fmtShare(p.share ?? 0)})</span>
             </p>
             <p className="text-sm font-bold text-teal-700">سرمایه: {fmtMoney(p.capital ?? 0)}</p>
@@ -136,16 +139,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
           {p.profitShareStart !== undefined && (
             <p className="mt-1 text-xs text-slate-500">شروع سهم در مفاد و مصارف: {fmtDateShort(p.profitShareStart)}</p>
           )}
-          {breakdown?.[i]?.partner.id === p.id && breakdown?.[i]?.summary && (
-            <details className="mt-2 text-sm text-slate-700">
-              <summary className="cursor-pointer font-bold">سهم مصارف و مفاد · {fmtNum(breakdown[i].days)} روز</summary>
-              <p>از {fmtDateShort(breakdown[i].start!)} تا امروز</p>
-              <p>سهم کرایهٔ قراردادها: {fmtMoney(breakdown[i].rentShare)}</p>
-              <p>سهم سایر مصارف: {fmtMoney(breakdown[i].otherExpenseShare)}</p>
-              <p>سهم مفاد خالص تجارت: {fmtMoney(breakdown[i].share!)}</p>
-              <p className="text-xs">این مصارف قبلاً از مفاد کم شده‌اند.</p>
-            </details>
-          )}
+          {breakdown?.[i] && breakdown[i].partner.id === p.id && <PartnerProfitDetails row={breakdown[i]} />}
           {!!p.shareHistory?.length && (
             <details className="mt-2 text-sm text-slate-700">
               <summary className="cursor-pointer font-bold">تاریخچهٔ تغییر فیصدی</summary>
@@ -171,7 +165,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
                 ＋ سرمایه‌گذاری
               </button>
             )}
-            <button
+            {!accessFlags.readOnly && <button
               className="text-xs font-bold text-amber-700"
               onClick={() => {
                 setAction({ kind: 'withdraw', id: p.id!, name: p.name })
@@ -179,7 +173,7 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
               }}
             >
               برداشت/مصرف
-            </button>
+            </button>}
             <button className="mr-auto text-xs text-slate-500" onClick={() => setHistoryFor(p.name)}>
               جزئیات ←
             </button>
@@ -192,9 +186,9 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
               ✏️ اصلاح فیصدی سهم ({fmtShare(p.share ?? 0)})
             </button>
           </div>}
-        </div>
+        </article>
       ))}
-      {overCapital && (
+      {!accessFlags.readOnly && overCapital && (
         <div className="mb-2 rounded-xl bg-red-50 p-3 text-sm text-red-800">
           <p className="mb-1 font-bold">⚠️ مجموع سرمایه‌ها از دارایی خالص بیشتر است</p>
           <p>
@@ -232,29 +226,31 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
       {(partners?.length ?? 0) > 0 && !partners?.some(p => p.profitShareStart !== undefined) && shareSum !== 100 && (
         <p className="mb-2 text-xs font-bold text-red-600">⚠️ مجموع فیصدی‌ها {fmtShare(shareSum)} است — باید ۱۰۰٪ شود.</p>
       )}
-      <div className="flex gap-2">
-        <button onClick={() => { setShowAdd(true); setPartnerDate(undefined); setError(''); setCashNow(false); setName(''); setShare(''); setCapitalStr('') }} className="flex-1 rounded-xl border border-dashed border-teal-600 py-2 text-sm font-bold text-teal-700">
-          ＋ شریک جدید (در میان سال)
-        </button>
-        {(partners?.length ?? 0) > 0 && (
-          <button onClick={() => setShowSettle(true)} className="flex-1 rounded-xl bg-[var(--action)] py-2 text-sm font-bold text-white">
-            📒 حساب سال شراکت
+      {!accessFlags.readOnly && <>
+        <div className="flex gap-2">
+          <button onClick={() => { setShowAdd(true); setPartnerDate(undefined); setError(''); setCashNow(false); setName(''); setShare(''); setCapitalStr('') }} className="flex-1 rounded-xl border border-dashed border-teal-600 py-2 text-sm font-bold text-teal-700">
+            ＋ شریک جدید (در میان سال)
           </button>
-        )}
-      </div>
-      <label className="mt-2 flex items-center justify-between text-xs text-slate-500">
-        تاریخ شروع سال شراکت
-        <input
-          type="date"
-          className="rounded-lg border border-slate-300 px-2 py-1"
-          value={start ? toDateInput(start) : ''}
-          onChange={(e) => {
-            setDateError('')
-            setYearStart(e.target.value ? fromDateInput(e.target.value) : 0).catch((err) => setDateError(err instanceof Error ? err.message : String(err)))
-          }}
-        />
-      </label>
-      {dateError && <p role="alert" className="mt-1 text-xs font-bold text-red-600">{dateError}</p>}
+          {(partners?.length ?? 0) > 0 && (
+            <button onClick={() => setShowSettle(true)} className="flex-1 rounded-xl bg-[var(--action)] py-2 text-sm font-bold text-white">
+              📒 حساب سال شراکت
+            </button>
+          )}
+        </div>
+        <label className="mt-2 flex items-center justify-between text-xs text-slate-500">
+          تاریخ شروع سال شراکت
+          <input
+            type="date"
+            className="rounded-lg border border-slate-300 px-2 py-1"
+            value={start ? toDateInput(start) : ''}
+            onChange={(e) => {
+              setDateError('')
+              setYearStart(e.target.value ? fromDateInput(e.target.value) : 0).catch((err) => setDateError(err instanceof Error ? err.message : String(err)))
+            }}
+          />
+        </label>
+        {dateError && <p role="alert" className="mt-1 text-xs font-bold text-red-600">{dateError}</p>}
+      </>}
 
       {showAdd && (
         <Modal title="شریک جدید در میان سال" onClose={() => setShowAdd(false)}>
@@ -388,7 +384,6 @@ export function PartnersCard({ netProfit }: { netProfit: number }) {
           onClose={() => setShowSettle(false)}
         />
       )}
-      {false && netProfit}
     </Card>
   )
 }

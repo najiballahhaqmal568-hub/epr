@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, type Supplier } from '../../db'
 import { Field, inputCls, Modal, PrimaryBtn } from '../../components/ui'
-import { balanceToday, calendarDays, createContract, fixedCategories, rentCategories } from '../../lib/fixedExpenses'
+import { balanceToday, payableLimit, calendarDays, createContract, fixedCategories, rentCategories } from '../../lib/fixedExpenses'
 import { addCalendarDays, fmtDateShort, fmtMoney, fmtNum, jalaliDateParts, jalaliMonthWindow, parseNum, startOfYear } from '../../lib/format'
 import { useAccountingDay } from '../../lib/useAccountingDay'
 import { CreditorDetail } from './ExpenseCreditors'
@@ -13,7 +13,7 @@ export default function FixedContracts() {
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<Supplier | null>(null)
   const accounts = useLiveQuery(() => db.suppliers.filter(s => !s.deleted && !!s.fixedContract).toArray(), [])
-  if (accessFlags.readOnly && !accounts?.length) return null
+  if (accessFlags.readOnly && !accounts?.length) return <p>قراردادی ثبت نشده است.</p>
   return (
     <section className="surface mb-3 p-3" aria-label="کرایه و مصارف ثابت">
       <div className="flex items-center justify-between gap-2">
@@ -27,6 +27,8 @@ export default function FixedContracts() {
         return <button key={s.id} onClick={() => setSelected(s)} className="mt-2 block w-full rounded-xl bg-slate-50 p-3 text-right">
           <span className="block break-words font-bold">{c.place} · {c.payee}</span>
           <span className="block text-xs text-slate-600">{c.category} · {fmtDateShort(c.start)} تا {fmtDateShort(c.end)}</span>
+          <span className="mt-2 block text-sm">مبلغ قرارداد {fmtMoney(c.total)} · پرداخت‌شده {fmtMoney(c.total - payableLimit(s))}</span>
+          <span className="block text-sm">باقی قرارداد {fmtMoney(payableLimit(s))}</span>
           <span className="mt-2 flex flex-wrap justify-between gap-2 text-sm font-bold">
             <span className={net > 0 ? 'text-red-700' : 'text-teal-700'}>{net > 0 ? 'باقی تا امروز: ' : net < 0 ? 'پیش‌پرداخت و طلب: ' : 'تا امروز تصفیه است'}{net !== 0 && fmtMoney(Math.abs(net))}</span>
             <span className="text-teal-700">دفتر و پرداخت ‹</span>

@@ -15,6 +15,7 @@ import CustomerGoodsReceiptWarning, { useCustomerGoodsReceiptReview } from '../c
 import Row from './reports/Row'
 import ReportStory from './reports/ReportStory'
 import type { SaleKind } from '../lib/reportFigures'
+import MonthlyTarget from './reports/MonthlyTarget'
 import PartnersCard from './reports/PartnersCard'
 import {
   RetailWholesaleCard,
@@ -198,6 +199,10 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
         </div>
       )}
 
+      {period === 'month' && sales && returns && expenses && variants && <MonthlyTarget
+        current={profit} from={from} today={today} variants={variants}
+        readyTradeUuids={directReview.readyTradeUuids} readyReceiptUuids={receiptReview.readyReceiptUuids} />}
+
       {sales && returns && expenses && variants && allSales && prevSales && prevReturns && prevExpenses
         ? <ReportStory
             data={{ sales, returns, expenses, prevSales, prevReturns, prevExpenses, salesForLookup: allSales, variants,
@@ -256,7 +261,7 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
             {otherSpending > 0 && <Row label="خانه/شخصی/برداشت (خارج از مفاد)" value={fmtMoney(otherSpending)} />}
           </Card>
 
-          <PartnersCard netProfit={netProfit} />
+          <PartnersCard />
           {catRows.length > 0 && <Card><p className="mb-2 font-bold text-slate-700">مصارف به تفکیک کتگوری</p>{catRows.map(([name, amount]) => <Row key={name} label={name} value={fmtMoney(amount)} />)}</Card>}
           <PeriodCompareCard label="دورهٔ قبلی" now={confirmedSales ?? []} before={(prevSales ?? []).filter(s => (!s.directTrade || directReview.readyTradeUuids.has(s.directTrade.uuid)) && (!s.goodsReceiptChild || receiptReview.readyReceiptUuids.has(s.goodsReceiptChild.receiptUuid)))} returnsNow={returns ?? []} />
           <RetailWholesaleCard sales={confirmedSales ?? []} returns={returns ?? []} />

@@ -116,6 +116,13 @@ function weightsAt(partners: Supplier[], start: number, legacyStart: number) {
   return datedWeights.map((weight, index) => weight + legacyWeights[index] * scale)
 }
 
+export async function readDailyShares(partners: Supplier[], day: number, openFrom: number) {
+  const until = addCalendarDays(day, 1)
+  if (!partners.length || openFrom >= until) return []
+  const records = await readTradingRecords(day, until)
+  return dailyPartnerShares(partners, records, day, openFrom)
+}
+
 /** Read-only daily allocation. Keep the closed portion of a settlement day out of the new period. */
 export function dailyPartnerShares(partners: Supplier[], records: ProfitInput, day: number, openFrom: number) {
   const from = Math.max(day, openFrom)

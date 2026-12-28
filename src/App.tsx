@@ -3,6 +3,8 @@ import { pushTab, registerTabBack } from './lib/appHistory'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, accessFlags } from './db'
 import { PinPad, hashPin } from './components/PinLock'
+import PartnersCard from './pages/reports/PartnersCard'
+import FixedContracts from './pages/expenses/FixedContracts'
 import Reports from './pages/Reports'
 import Dashboard from './pages/Dashboard'
 import Sales from './pages/Sales'
@@ -36,9 +38,9 @@ const tabs = [
 ] as const
 
 type NavTabId = (typeof tabs)[number]['id']
-type TabId = NavTabId | 'inventory' | 'expenses' | 'purchases' | 'customers' | 'settings' | 'reports'
+type TabId = NavTabId | 'inventory' | 'expenses' | 'purchases' | 'customers' | 'settings' | 'reports' | 'partners' | 'contracts'
 // Travel order for the tab-change animation: deeper pages count as «forward».
-const TAB_ORDER: Record<TabId, number> = { dashboard: 0, accounts: 1, customers: 2, sales: 3, inventory: 4, more: 5, expenses: 6, purchases: 6, settings: 6, reports: 6 }
+const TAB_ORDER: Record<TabId, number> = { dashboard: 0, accounts: 1, customers: 2, sales: 3, inventory: 4, more: 5, expenses: 6, purchases: 6, settings: 6, reports: 6, partners: 6, contracts: 6 }
 
 export default function App() {
   // VITE_UI_PREVIEW فقط برای build آزمایشی روی همین کمپیوتر است؛ حتی اگر اشتباهی
@@ -95,7 +97,6 @@ export default function App() {
     setTab('purchases')
   }
 
-  // راپور از خانه (مفاد امسال) با «امسال» باز می‌شود و «بازگشت» به خانه برمی‌گردد
   const [reportsFrom, setReportsFrom] = useState<'more' | 'dashboard'>('more')
   const goTo = (target: string) => {
     if (target.startsWith('sale:')) {
@@ -132,15 +133,17 @@ export default function App() {
       openPurchases('history', 'inventory')
       return
     }
-    if (target === 'reports-year') {
+    if (target === 'reports') {
       setReportsFrom('dashboard')
       setTab('reports')
       return
     }
-    if (target === 'expenses') {
+    if (target === 'cash' || target === 'expenses') {
       setExpensesBack('dashboard')
       setOpenNewExpense(false)
-      setExpensesStart('expenses')
+      setExpensesStart(target)
+      setTab('expenses')
+      return
     }
     setTab(target as TabId)
   }
@@ -151,6 +154,7 @@ export default function App() {
       ? 'accounts'
       : tab === 'purchases'
         ? 'inventory'
+        : tab === 'partners' || tab === 'contracts' ? 'dashboard'
         : tab === 'expenses' || tab === 'settings' || tab === 'reports'
           ? 'more'
           : tab
@@ -491,7 +495,16 @@ export default function App() {
       {tab === 'expenses' && <Expenses openNew={openNewExpense} start={expensesStart} onBack={() => setTab(expensesBack)} />}
       {tab === 'customers' && <Customers onBack={() => setTab('accounts')} />}
       {tab === 'settings' && <Settings section={settingsSection} onBack={() => setTab('more')} isStaff={isStaff || readOnly} onLogout={() => { try { sessionStorage.removeItem('epr_sale_working_v1') } catch { /* storage unavailable */ } setAuth('anon') }} />}
-      {tab === 'reports' && !isStaff && <Reports initialPeriod={reportsFrom === 'dashboard' ? 'year' : 'month'} onBack={() => setTab(reportsFrom)} />}
+      {(tab === 'partners' || tab === 'contracts') && !isStaff && (
+        <div className="p-4">
+          <div className="page-heading">
+            <h1>{tab === 'partners' ? 'شراکت' : 'کرایه'}</h1>
+            <button onClick={() => setTab('dashboard')} className="customers-back">برگشت</button>
+          </div>
+          {tab === 'partners' ? <PartnersCard showToday /> : <FixedContracts />}
+        </div>
+      )}
+      {tab === 'reports' && !isStaff && <Reports onBack={() => setTab(reportsFrom)} />}
       </div>
       </main>
       <UndoToast />

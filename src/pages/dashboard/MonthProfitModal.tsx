@@ -11,9 +11,9 @@ function Line({ label, value, minus = false, strong = false }: { label: string; 
 }
 
 /** «مفاد خالص این ماه از کجا آمد» — همان عددهای lib/profit.ts که راپور هم می‌خواند. */
-export default function MonthProfitModal({ current, previous, from, target, onTarget, onClose, goTo }: {
+export default function MonthProfitModal({ current, previous, from, target, onTarget, onClose }: {
   current: ProfitSummary; previous: ProfitSummary; from: number; target: number; onTarget: (value: number) => void
-  onClose: () => void; goTo: (target: string) => void
+  onClose: () => void
 }) {
   const change = current.netProfit - previous.netProfit
   const [targetStr, setTargetStr] = useState(target > 0 ? String(target) : '')
@@ -35,6 +35,7 @@ export default function MonthProfitModal({ current, previous, from, target, onTa
         {current.expenseCategories.map(c => <div key={c.name} className="explain-row"><span>{c.name}</span><span className="explain-amount">{fmtMoney(c.amount)}</span></div>)}
       </div>
     </section>}
+    {current.expenseCategories.length > 0 && <p className="mt-2 text-sm">بزرگ‌ترین مصرف این ماه «{current.expenseCategories[0].name}» است ({fmtMoney(current.expenseCategories[0].amount)}).</p>}
     <section aria-label="مقایسه" className="mt-3 rounded-xl border border-slate-200 p-3 text-sm">
       <p>تا همین روز ماه گذشته: <b>{fmtMoney(previous.netProfit)}</b> (مصرف {fmtMoney(previous.businessExpenses)})</p>
       <p className={change >= 0 ? 'text-teal-700' : 'text-red-700'}>{change >= 0 ? '▲ بهتر' : '▼ کمتر'} به اندازهٔ {fmtMoney(Math.abs(change))}</p>
@@ -51,6 +52,6 @@ export default function MonthProfitModal({ current, previous, from, target, onTa
       <p className="explain-hint">هدف فقط در همین دستگاه نگه‌داری می‌شود و به حساب‌ها دست نمی‌زند.</p>
     </section>
     <p className="explain-note">مصرف خانه و شخصی و روزهای بسته اینجا کم نمی‌شود؛ آن‌ها برداشت شرکا اند.</p>
-    <button className="primary-button mt-4" onClick={() => { onClose(); goTo('reports') }}>راپور کامل</button>
+    <button className="primary-button mt-4" onClick={onClose}>راپور کامل</button>
   </Modal>
 }
