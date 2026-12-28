@@ -1,3 +1,5 @@
+import CreditReview from './CreditReview'
+import CustomerStatement from './CustomerStatement'
 import CollectionsReport from './CollectionsReport'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -28,6 +30,7 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
   const [receiptEntry, setReceiptEntry] = useState(false)
   const [receiptEnable, setReceiptEnable] = useState(false)
   const [cancelSaleId, setCancelSaleId] = useState<number | null>(null)
+  const [showStatement, setShowStatement] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
   const [showDebt, setShowDebt] = useState(false)
   const [amount, setAmount] = useState('')
@@ -103,6 +106,9 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
           {c.note && <p className="whitespace-pre-wrap">یادداشت · {c.note}</p>}
         </details>
       )}
+      <CreditReview customer={c} />
+      <button className="party-action mb-3 min-h-11 w-full" onClick={() => setShowStatement(true)}>صورت‌حساب مشتری · PDF و واتساپ</button>
+      {showStatement && <CustomerStatement id={c.id!} onClose={() => setShowStatement(false)} />}
       <CollectionsReport customer={c} />
       {pages.some((p) => p.page) && (
         <details className="mb-3 rounded-xl border border-slate-200 bg-white p-3">

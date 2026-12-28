@@ -40,6 +40,8 @@ try {
   await page.getByLabel('قیمت فروش فی جوره', { exact: true }).fill('۱۲۰۰')
   await page.getByLabel('دریافت از مشتری', { exact: true }).fill('۳۰۰۰')
   await page.getByLabel('مشتری مستقیم به فروشنده داده', { exact: true }).fill('۷۰۰۰')
+  const creditReview = page.getByRole('region', { name: 'بررسی قرض مشتری' })
+  assert.match(await creditReview.innerText(), /۳٬۰۰۰ ؋/)
   await page.getByLabel('معلومات معامله را بررسی کردم').check()
   await page.getByLabel('تعداد جوره', { exact: true }).fill('-2')
   assert.equal(await page.getByRole('button', { name: 'ثبت معامله', exact: true }).isDisabled(), true)
@@ -63,6 +65,15 @@ try {
       (await db.customers.get(window.fixture.customerId)).balance, (await db.suppliers.get(window.fixture.supplierId)).balance,
       await cashBalance(), (await db.variants.get(window.fixture.variantId)).stockQty]
   }), [1, 2000, 2000, 3000, 3000, 5000, 19000, 30])
+  const customerPdf = await page.evaluate(async () => {
+    const { readCustomerBook } = await import('/src/lib/customerBook.ts')
+    const { customerStatement } = await import('/src/lib/customerStatement.ts')
+    const { statementText } = await import('/src/lib/partnerStatementDocument.ts')
+    return statementText(customerStatement(await readCustomerBook(window.fixture.customerId), Date.now()))
+  })
+  assert.match(customerPdf, /باقی قرض — ۳٬۰۰۰ ؋/)
+  assert.match(customerPdf, /پرداخت مستقیم به فروشنده/)
+  assert.doesNotMatch(customerPdf, /فروشنده مستقیم|قیمت خرید|مفاد/)
   assert.equal(await page.getByRole('button', { name: 'حذف فروش', exact: true }).count(), 0)
   await page.getByRole('button', { name: 'رسید مشتری', exact: true }).click()
   const receipt = page.getByRole('dialog').last()

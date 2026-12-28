@@ -1,3 +1,4 @@
+import CreditReview from '../customers/CreditReview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import CustomerModal from '../customers/CustomerModal'
@@ -684,7 +685,7 @@ export function NewSaleModal({
           <div>
             <p className="font-bold text-teal-800">{selectedCustomer.name}</p>
             {selectedCustomer.phone && <p dir="ltr" className="text-right text-sm">{selectedCustomer.phone}</p>}
-            {selectedCustomer.balance > 0 && (
+            {selectedCustomer.balance > 0 && remainder <= 0 && !shipping && (
               <p className="text-xs text-red-600">قرض فعلی: {fmtMoney(selectedCustomer.balance)}</p>
             )}
           </div>
@@ -860,6 +861,8 @@ export function NewSaleModal({
         {!customerId && <p className="mt-2 text-slate-500">برای کرایه، مشتری را انتخاب کنید.</p>}
         {shipping && saleType !== 'wholesale' && <p role="alert" className="mt-2 text-red-700">کرایه برای عمده است؛ نوع فروش را اصلاح کنید یا کرایه را بردارید.</p>}
       </div>}
+      {selectedCustomer && stage === 'payment' && !expenseMode && (remainder > 0 || shipping) &&
+        <CreditReview customer={selectedCustomer} sale={{ total, paid, shipping }} />}
       {showShipping && <ShippingEditor sale={{ date: Date.now(), saleType, customerId: customerId || undefined, customerName: customers?.find(c => c.id === customerId)?.name, lines, total, paid }} prepared={shipping} onPrepared={setShipping} onClose={() => setShowShipping(false)} />}
       </div>
       <div data-empty={!lines.length} data-stage={stage} data-cart-target className="sale-commit-bar mt-3 flex items-center gap-2 border-t border-slate-200 bg-white p-3 pb-4">

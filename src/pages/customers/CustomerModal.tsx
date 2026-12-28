@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, type Customer } from '../../db'
 import { promiseInput, promiseTimestamp } from '../../lib/paymentPromise'
+import { toLatinDigits } from '../../lib/format'
 import { isPhoneSearch, phoneKey } from '../../lib/customerContact'
 import { Modal, Field, inputCls, PrimaryBtn } from '../../components/ui'
 import PromiseDateField, { usePromiseDate } from './PromiseDateField'
@@ -31,6 +32,10 @@ export function CustomerModal({
   const [type, setType] = useState(customer?.type ?? defaultType ?? 'retail')
   const [family, setFamily] = useState(customer?.family ?? '')
   const [flag, setFlag] = useState<'good' | 'bad' | ''>(customer?.flag ?? '')
+  const [limit, setLimit] = useState(String(customer?.creditLimit ?? ''))
+  const digits = toLatinDigits(limit.trim())
+  const creditLimit = digits ? Number(digits.replace(/[,٬]/g, '')) : null
+  const invalidLimit = creditLimit !== null && (!/^(?:\d+|\d{1,3}(?:[,٬]\d{3})+)$/.test(digits) || !Number.isSafeInteger(creditLimit))
   const [bookPage, setBookPage] = useState('')
   const originalPromise = customer?.promiseDate ? promiseInput(customer.promiseDate) : ''
   const promise = usePromiseDate(checkout?.promise ?? originalPromise)
@@ -49,6 +54,7 @@ export function CustomerModal({
       address: address.trim(), note: note.trim(), type,
       family: family.trim() || undefined,
       flag: flag || null,
+      creditLimit,
       // A new sale's page and promise belong to the invoice until checkout succeeds.
       ...(customer && showPromise && promise.value !== originalPromise ? {
         promiseDate: promise.value ? promiseTimestamp(promise.value) : undefined, promiseSetAt: Date.now()
@@ -119,6 +125,12 @@ export function CustomerModal({
           </select>
         </Field>
       </div>
+      <Field label="حد قرض به افغانی (اختیاری)">
+        <input className={inputCls} inputMode="numeric" value={limit} onChange={e => setLimit(e.target.value)}
+          aria-invalid={invalidLimit} placeholder="بدون حد" />
+      </Field>
+      {invalidLimit ? <p role="alert" className="mb-2 text-sm text-red-700">حد قرض باید عدد صحیح و غیرمنفی باشد.</p> :
+        <p className="-mt-1 mb-3 text-xs leading-5 text-[var(--text-secondary)]">خالی بگذارید تا حد نداشته باشد. با صفر، برای هر قرض هشدار می‌گیرید.</p>}
       <Field label="یادداشت">
         <textarea rows={2} className={inputCls} value={note} onChange={e => setNote(e.target.value)} />
       </Field>
@@ -131,7 +143,7 @@ export function CustomerModal({
           برای ثبت قرض قبلی، پس از ذخیره در حساب مشتری «قرض قبلی» را بزنید.
         </p>}
       {error && <p role="alert" className="mb-2 text-red-700">{error}</p>}
-      <PrimaryBtn disabled={!name.trim() || Boolean(key && !contacts) || (needsConfirmation && !sharedPhone) || Boolean(showPromise && promise.invalid)}
+      <PrimaryBtn disabled={!name.trim() || invalidLimit || Boolean(key && !contacts) || (needsConfirmation && !sharedPhone) || Boolean(showPromise && promise.invalid)}
         onClick={save}>
         {checkout ? 'ذخیره و انتخاب' : 'ذخیره'}
       </PrimaryBtn>

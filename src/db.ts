@@ -81,6 +81,8 @@ export interface Customer extends Synced {
   /** مثبت = مشتری قرضدار است */
   balance: number
   flag?: 'good' | 'bad' | null
+  /** Optional warning threshold in AFN. Zero warns on any outstanding debt. */
+  creditLimit?: number | null
   /** وعدهٔ بعدی پرداخت */
   promiseDate?: number
   /** When this promise was explicitly agreed, independent of other profile edits. */

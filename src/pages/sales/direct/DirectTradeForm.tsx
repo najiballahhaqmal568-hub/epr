@@ -1,3 +1,4 @@
+import CreditReview from '../../customers/CreditReview'
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, newUuid } from '../../../db'
@@ -40,6 +41,7 @@ export default function DirectTradeForm({ onClose, onSaved, onPendingChange }: {
       supplier: totals.cost - numberInput(payments.supplierPayment) - numberInput(payments.customerToSupplier),
       cash: numberInput(payments.customerCash) - numberInput(payments.supplierPayment) + numberInput(payments.sarrafAmount) }
   } catch { invalid = 'نام، سایز، رنگ، تعداد و قیمت‌ها را کامل و درست بنویسید؛ پرداخت نباید از باقی‌مانده بیشتر باشد.' }
+  const customer = customers?.find(c => c.id === Number(customerId))
   const valid = !!preview && !!customerId && !!supplierId && confirmed && (!belowCost || lossConfirmed) && enabled && !accessFlags.readOnly
   async function save() {
     if (!valid || busy.current) return
@@ -71,6 +73,8 @@ export default function DirectTradeForm({ onClose, onSaved, onPendingChange }: {
         <p>مجموع خرید: {fmtMoney(preview.cost)}</p><p>مجموع فروش: {fmtMoney(preview.sale)}</p><p>مفاد / زیان: {fmtMoney(preview.profit)}</p>
         <p>باقی مشتری: {fmtMoney(preview.customer)}</p><p>باقی فروشنده: {fmtMoney(preview.supplier)}</p><p>تغییر صندوق: {fmtMoney(preview.cash)}</p>
       </section>}
+      {preview && customer && preview.customer > 0 &&
+        <CreditReview customer={customer} sale={{ total: preview.sale, paid: preview.sale - preview.customer }} />}
       {belowCost && <label className="mb-3 block text-sm text-red-700"><input type="checkbox" checked={lossConfirmed} onChange={e => setLossConfirmed(e.target.checked)} /> فروش زیر قیمت خرید را تأیید می‌کنم</label>}
       <p className="mb-2 text-sm text-amber-800">اصلاح و لغو فروش مستقیم در این نسخه فعال نیست. کرایهٔ بار پس از ثبت، از جزئیات معامله اضافه می‌شود.</p>
       <label className="mb-4 block text-sm"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> معلومات معامله را بررسی کردم</label>
