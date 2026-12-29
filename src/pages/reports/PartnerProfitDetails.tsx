@@ -20,9 +20,9 @@ function Amount({ label, value, strong = false, signed = false }: {
 export function PartnershipSummary({ overview, capital, draws, unnamed }: {
   overview: Overview; capital: number; draws: number; unnamed: number
 }) {
-  return <section aria-label="خلاصهٔ شراکت" className="mb-4 rounded-2xl bg-[var(--action-tint)] p-3">
+  return <section aria-label="خلاصهٔ شراکت" className="partner-summary mb-4 rounded-[20px] p-4">
     <h2 className="text-lg font-extrabold">خلاصهٔ شراکت</h2>
-    {overview.from && <p className="mb-1 text-sm">از {fmtDateShort(overview.from)} تا امروز</p>}
+    {overview.from && <p className="mb-2 text-sm text-[#d9efdf]">از {fmtDateShort(overview.from)} تا امروز</p>}
     <dl className="text-sm">
       <Amount label="مجموع سرمایه" value={capital} />
       {overview.netProfit !== undefined && <Amount label={overview.netProfit < 0 ? 'زیان خالص تجارت' : 'مفاد خالص تجارت'}
@@ -42,7 +42,11 @@ export function PartnerBalance({ row, draws }: { row: TradingSummary; draws: num
   return <>
     <h3 className="flex flex-wrap items-baseline justify-between gap-1 font-extrabold">
       <span className="break-words">{partner.name}</span>
-      <span className="text-sm text-[var(--action)]">{fmtShare(rate)} سهم</span>
+      <span className="flex items-center gap-2 rounded-full bg-[var(--action-tint)] px-3 py-1 text-sm text-[var(--action)]">
+        {rate >= 0 && rate <= 100 && <span aria-hidden="true" className="share-ring"
+          style={{ background: `conic-gradient(currentColor ${rate}%, var(--surface) 0)` }} />}
+        {fmtShare(rate)} سهم
+      </span>
     </h3>
     <p className="mt-1 text-xs text-[var(--text-secondary)]">
       {start ? <>از {fmtDateShort(start)} تا امروز</> : 'تاریخ شروع سهم ثبت نشده است.'}

@@ -30,11 +30,11 @@ import { UndoToast } from './components/UndoToast'
 
 // «فروش» وسط نوار پایین است، زیر شست؛ چپ و راستش دو دکمه — همان چیدمانِ طرح خانهٔ نو
 const tabs = [
-  { id: 'dashboard', label: 'خانه', icon: 'chart' },
+  { id: 'dashboard', label: 'خانه', icon: 'home' },
   { id: 'accounts', label: 'حساب‌ها', icon: 'accounts' },
   { id: 'sales', label: 'فروش', icon: 'sale' },
   { id: 'inventory', label: 'گدام', icon: 'stock' },
-  { id: 'more', label: 'بیشتر', icon: 'settings' }
+  { id: 'more', label: 'بیشتر', icon: 'more' }
 ] as const
 
 type NavTabId = (typeof tabs)[number]['id']
@@ -354,7 +354,10 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div className="app-brand">اتل<small>فروشگاه کفش</small></div>
+        <div className="flex items-center gap-3">
+          <span className="brand-mark"><Icon name="shoe" width={32} height={32} /></span>
+          <div className="app-brand">اتل<small>فروشگاه کفش</small></div>
+        </div>
         <SyncIndicator onDetails={() => { if (salePending) return; setSettingsSection('account'); setTab('settings') }} />
       </header>
       <main className="app-content" id="main-content">

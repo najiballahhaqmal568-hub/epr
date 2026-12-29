@@ -77,6 +77,25 @@ try {
   await invoices.waitFor({ state: 'hidden' })
   await assertReadableInAllModes('daily card')
 
+  // Exercise the compact layout without changing the test shop or the live React tree.
+  await page.setViewportSize({ width: 320, height: 640 })
+  const fits = await hero.evaluate(card => {
+    const root = document.documentElement
+    const previousSize = root.style.fontSize
+    const copy = card.cloneNode(true)
+    try {
+      root.style.fontSize = '20px'
+      copy.querySelectorAll('.rolling-digits').forEach(el => { el.textContent = '۱٬۲۳۴٬۵۶۷٬۸۹۰' })
+      card.after(copy)
+      return [copy, ...copy.querySelectorAll('button, .today-metrics')].every(el => el.scrollWidth <= el.clientWidth + 1)
+    } finally {
+      copy.remove()
+      root.style.fontSize = previousSize
+    }
+  })
+  assert(fits, 'large amounts fit on a narrow phone with enlarged text')
+  await page.setViewportSize({ width: 390, height: 844 })
+
   // Cash 2,000 − 1,000 + 7,000 = 8,000. Stock 46 × 1,000. Debt 4,000 + 2,000.
   const map = page.getByRole('region', { name: 'وضعیت تجارت' })
   const row = name => map.getByRole('button', { name: new RegExp('^' + name) })

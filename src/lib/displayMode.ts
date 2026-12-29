@@ -13,7 +13,7 @@ export type DisplayModeId = (typeof DISPLAY_MODES)[number]['id']
 type Theme = 'light' | 'sun' | 'dark'
 
 const KEY = 'displayMode'
-const BAR_COLOR: Record<Theme, string> = { light: '#FFFFFF', sun: '#FFFFFF', dark: '#1C1C1E' }
+const BAR_COLOR: Record<Theme, string> = { light: '#F9F9F4', sun: '#FFFFFF', dark: '#1C1C1E' }
 let systemListener: (() => void) | null = null
 
 export function getDisplayMode(): DisplayModeId {

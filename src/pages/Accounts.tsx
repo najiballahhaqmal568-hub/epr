@@ -1,3 +1,4 @@
+import { Icon } from '../components/Icon'
 import { matchesPhone } from '../lib/customerContact'
 import CollectionsReport from './customers/CollectionsReport'
 import { balanceToday } from '../lib/fixedExpenses'
@@ -44,14 +45,17 @@ export default function Accounts({ openCustomers, openPurchases, openExpenses }:
   return <div className="p-4">
     <div className="page-heading"><div><h1>حساب‌ها</h1><p>شخص را جستجو کنید و دفتر حساب او را باز کنید.</p></div></div>
     <CollectionsReport />
-    <input className={inputCls} aria-label="جستجوی حساب" placeholder="نام یا شمارهٔ تماس…" value={search} onChange={e => setSearch(e.target.value)} />
+    <div className="relative">
+      <Icon name="search" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-500" />
+      <input className={inputCls + ' pr-11'} aria-label="جستجوی حساب" placeholder="نام یا شمارهٔ تماس…" value={search} onChange={e => setSearch(e.target.value)} />
+    </div>
     <details className="surface my-4 p-4"><summary className="font-bold">افزودن و مدیریت حساب‌ها</summary><div className="mt-3 grid grid-cols-2 gap-2">
       <button className="surface p-3" onClick={openCustomers}>مشتریان</button><button className="surface p-3" onClick={() => openPurchases('suppliers')}>تأمین‌کنندگان</button><button className="surface p-3" onClick={() => openPurchases('sarrafs')}>صراف‌ها</button><button className="surface p-3" onClick={() => openPurchases('lenders')}>قرض‌دهندگان</button><button className="surface p-3" onClick={openExpenses}>طلبکاران مصارف</button>
     </div></details>
     <dl className="summary-strip">
 
-      <div><dt>در کل باید بگیریم</dt><dd className={SIDE_TONE.receive}>{fmtMoney(sums.receive)}</dd></div>
-      <div><dt>در کل باید بدهیم</dt><dd className={SIDE_TONE.pay}>{fmtMoney(sums.pay)}</dd></div>
+      <div><Icon name="users" /><dt>در کل باید بگیریم</dt><dd className={SIDE_TONE.receive}>{fmtMoney(sums.receive)}</dd></div>
+      <div><Icon name="coins" /><dt>در کل باید بدهیم</dt><dd className={SIDE_TONE.pay}>{fmtMoney(sums.pay)}</dd></div>
     </dl>
     <section className="surface" aria-label="فهرست حساب‌ها">
       {!accounts && <p className="p-6 text-center text-slate-500">در حال خواندن حساب‌ها…</p>}
@@ -60,8 +64,9 @@ export default function Accounts({ openCustomers, openPurchases, openExpenses }:
       {groups.map(g => <div key={g.side} role="group" aria-label={SIDE_LABEL[g.side]}>
         <p className="px-4 pb-1 pt-4 text-sm font-bold text-slate-600">{SIDE_LABEL[g.side]} <span className="font-normal text-slate-400">· {fmtNum(g.rows.length)} حساب</span></p>
         {g.rows.map(a => <button className="account-row" key={a.key} onClick={() => setSelected(a.key)}>
+          <span className="account-initial" data-side={g.side} aria-hidden="true">{a.person.name.trim().slice(0, 1)}</span>
           <span className="min-w-0 flex-1"><strong className="break-words">{a.person.name}</strong><small>{labels[a.kind]}{a.person.phone ? ' · ' + a.person.phone : ''}</small></span>
-          <span className="shrink-0 text-sm"><strong className={SIDE_TONE[g.side]}>{fmtMoney(Math.abs(a.net))}</strong><small>{SIDE_LABEL[g.side]}</small></span>
+          <span className="max-w-[48%] break-words text-end"><strong className={SIDE_TONE[g.side]}>{fmtMoney(Math.abs(a.net))}</strong><small>{SIDE_LABEL[g.side]}</small></span>
         </button>)}
       </div>)}
     </section>

@@ -683,47 +683,56 @@ export function NewSaleModal({
       }}>＋ افزودن جنس دیگر</button>}
       {!lines.length && <div className="sale-empty-cart rounded-xl border border-dashed border-slate-300 p-8 text-center"><Icon name="sale" className="mx-auto mb-3 text-slate-400" /><p className="font-bold text-slate-600">سبد هنوز خالی است</p><p className="mt-2 text-sm text-slate-500">یک جنس انتخاب کنید تا فروش را شروع کنیم.</p></div>}
       {saleType === 'wholesale' && variants && <BulkSalePrice lines={lines} variants={variants} setLines={setLines} disabled={pending} />}
-      {lines.map((l, i) => (
-        <div key={l.variantId} data-flip-key={l.variantId} tabIndex={-1} className="sale-cart-line">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold">
-              {l.productName} {l.size} {l.color}
-            </p>
-            <input
-              className="sale-line-price mt-2 rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm"
-              inputMode="numeric"
-              aria-label={`قیمت ${l.productName} ${l.size}`}
-              aria-invalid={lineLoss(l) > 0}
-              value={l.unitPrice}
-              onFocus={e => e.currentTarget.select()}
-              onChange={(e) => setLinePrice(i, e.target.value)}
-            />
-            <span className="mr-1 text-xs text-slate-500">قیمت فی جوړه</span>
-            {lossWarning(l)}
+      {lines.map((l, i) => {
+        const variant = variants?.find(v => v.id === l.variantId)
+        const photo = variant && productMap.get(variant.productId)?.photo
+        return (
+          <div key={l.variantId} data-flip-key={l.variantId} tabIndex={-1} className="sale-cart-line sale-item">
+            <div className="sale-item-heading">
+              <span className="sale-item-photo">{photo ? <img src={photo} alt="" /> : <Icon name="shoe" width={33} height={33} />}</span>
+              <div className="min-w-0 flex-1">
+                <p className="font-bold">
+                  {l.productName} {l.size} {l.color}
+                </p>
+                <label className="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-600">
+                  قیمت فی جوره
+                  <input
+                    className="sale-line-price rounded-xl border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900"
+                    inputMode="numeric"
+                    aria-label={`قیمت ${l.productName} ${l.size}`}
+                    aria-invalid={lineLoss(l) > 0}
+                    value={l.unitPrice}
+                    onFocus={e => e.currentTarget.select()}
+                    onChange={(e) => setLinePrice(i, e.target.value)}
+                  />
+                </label>
+                {lossWarning(l)}
+              </div>
+            </div>
+            <div className="sale-quantity-actions">
+              <button aria-label={`کاهش تعداد ${l.productName}`} disabled={l.qty <= 1} className="quantity-step" onClick={() => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: Math.max(1, x.qty - 1) } : x)))}>
+                −
+              </button>
+              <input
+                className="quantity-value"
+                inputMode="numeric"
+                value={l.qty}
+                onFocus={e => e.currentTarget.select()}
+                aria-label={`تعداد ${l.productName} ${l.size}`}
+                onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: Math.max(1, parseNum(e.target.value) || 1) } : x)))}
+              />
+              <button aria-label={`افزایش تعداد ${l.productName}`} disabled={!variants || selectedQty(l.variantId) >= (variant?.stockQty ?? 0)} className="quantity-step" onClick={() => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: x.qty + 1 } : x)))}>
+                ＋
+              </button>
+              <button aria-label={`حذف ${l.productName} از سبد`} className="sale-remove-line" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
+                <Icon name="trash" />
+              </button>
+            </div>
+            <SaleLineTotal qty={l.qty} unitPrice={l.unitPrice} />
+            <div className="w-full"><StockSelectionSummary stock={variants ? variant?.stockQty ?? 0 : undefined} selected={selectedQty(l.variantId)} /></div>
           </div>
-          <div className="sale-quantity-actions">
-            <button aria-label={`کاهش تعداد ${l.productName}`} disabled={l.qty <= 1} className="quantity-step" onClick={() => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: Math.max(1, x.qty - 1) } : x)))}>
-              −
-            </button>
-            <input
-              className="quantity-value"
-              inputMode="numeric"
-              value={l.qty}
-              onFocus={e => e.currentTarget.select()}
-              aria-label={`تعداد ${l.productName} ${l.size}`}
-              onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: Math.max(1, parseNum(e.target.value) || 1) } : x)))}
-            />
-            <button aria-label={`افزایش تعداد ${l.productName}`} disabled={!variants || selectedQty(l.variantId) >= (variants.find(v => v.id === l.variantId)?.stockQty ?? 0)} className="quantity-step" onClick={() => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: x.qty + 1 } : x)))}>
-              ＋
-            </button>
-            <button aria-label={`حذف ${l.productName} از سبد`} className="sale-remove-line" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
-              <Icon name="trash" />
-            </button>
-          </div>
-          <SaleLineTotal qty={l.qty} unitPrice={l.unitPrice} />
-          <div className="w-full"><StockSelectionSummary stock={variants ? variants.find(v => v.id === l.variantId)?.stockQty ?? 0 : undefined} selected={selectedQty(l.variantId)} /></div>
-        </div>
-      ))}
+        )
+      })}
       </div>
 
       <div hidden={stage !== 'payment'}>

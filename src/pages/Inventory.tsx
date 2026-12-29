@@ -1,3 +1,4 @@
+import { Icon } from '../components/Icon'
 import InventorySalesReview from './inventory/InventorySalesReview'
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -277,7 +278,7 @@ export default function Inventory({
                 className="inventory-product-row"
                 aria-expanded={expandedProductId === p.id}
               >
-                {p.photo ? <img src={p.photo} alt={`عکس بوت ${p.name}`} className="inventory-product-photo" /> : <span className="inventory-product-placeholder" aria-hidden="true">بوت</span>}
+                {p.photo ? <img src={p.photo} alt={`عکس بوت ${p.name}`} className="inventory-product-photo" /> : <span className="inventory-product-placeholder" aria-hidden="true"><Icon name="shoe" width={33} height={33} /></span>}
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-slate-800">
                     {p.name}
@@ -295,7 +296,7 @@ export default function Inventory({
                 <div className="inventory-product-total">
                   <p>{fmtNum(totalStock)} جوړه</p>
                   {prices.length > 0 && (
-                    <p className="text-xs font-bold text-teal-700">
+                    <p className="text-sm font-bold text-teal-700">
                       خرید فی جوره: <span className="inventory-money">{fmtMoney(minPrice)}</span>
                       {maxPrice > minPrice && <> تا <span className="inventory-money">{fmtMoney(maxPrice)}</span></>}
                     </p>

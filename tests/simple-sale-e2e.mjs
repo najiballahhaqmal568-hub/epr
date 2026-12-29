@@ -36,8 +36,9 @@ try {
   await page.evaluate(async () => {
     const { db } = await import('/src/db.ts')
     await db.suppliers.add({ name: 'تأمین آزمایشی', balance: 0 })
+    const photo = document.createElement('canvas').toDataURL()
     for (let i = 0; i < 35; i++) {
-      const productId = await db.products.add({ name: i ? 'کوهستان ' + i : 'زمرد', createdAt: Date.now() })
+      const productId = await db.products.add({ name: i ? 'کوهستان ' + i : 'زمرد', photo: i ? undefined : photo, createdAt: Date.now() })
       await db.variants.bulkAdd([['41', 'سیاه'], ['42', 'آبی']].map(([size, color]) =>
         ({ productId, size, color, stockQty: 5, purchasePrice: 500, retailPrice: 900, wholesalePrice: 800 })))
     }
@@ -103,6 +104,10 @@ try {
   await page.locator('.sale-search-choice').filter({ hasText: 'زمرد' }).click()
   await page.getByRole('dialog').getByRole('button', { name: /42 آبی/ }).click()
   await checkCart(320, 640)
+  const cartRows = page.locator('.sale-cart-line')
+  assert.equal(await cartRows.first().locator('.sale-item-photo img').count(), 0)
+  assert.equal(await cartRows.last().locator('.sale-item-photo img').getAttribute('src'), bought.products.find(p => p.name === 'زمرد').photo)
+  assert(await cartRows.evaluateAll(rows => rows.every(row => row.scrollWidth <= row.clientWidth)), 'both rows fit the narrow cart')
   assert.deepEqual(await cartAmounts.allTextContents(), ['۱٬۷۰۰ ؋', '۹۰۰ ؋'])
   await button('نقد و قرض').click()
   assert.equal(await button('نقد و قرض').getAttribute('aria-pressed'), 'true')

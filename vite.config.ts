@@ -46,8 +46,8 @@ export default defineConfig({
         description: 'فروشگاه اتل — سیستم مدیریت گدام، فروش و مشتریان',
         dir: 'rtl',
         lang: 'fa',
-        theme_color: '#0f766e',
-        background_color: '#ffffff',
+        theme_color: '#f9f9f4',
+        background_color: '#f9f9f4',
         display: 'standalone',
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },

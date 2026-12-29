@@ -56,9 +56,9 @@ function SyncChip() {
 
 const ACTIONS: { key: string; label: string; aria: string; icon: IconName; tint: string }[] = [
   { key: 'receive', label: 'دریافت پول', aria: 'دریافت پول از مشتری', icon: 'wallet', tint: 'bg-teal-50 text-teal-700' },
-  { key: 'expense', label: 'مصرف', aria: 'مصرف جدید', icon: 'receipt', tint: 'bg-red-50 text-red-700' },
+  { key: 'expense', label: 'مصرف', aria: 'مصرف جدید', icon: 'receipt', tint: 'bg-orange-50 text-orange-800' },
   { key: 'purchase', label: 'خرید', aria: 'خرید جدید', icon: 'stock', tint: 'bg-blue-50 text-blue-700' },
-  { key: 'count', label: 'شمارش نقد', aria: 'شمارش نقد صندوق', icon: 'coins', tint: 'bg-amber-100 text-amber-800' }
+  { key: 'count', label: 'شمارش نقد', aria: 'شمارش نقد صندوق', icon: 'coins', tint: 'bg-lime-100 text-lime-900' }
 ]
 
 export default function Dashboard({
@@ -126,10 +126,10 @@ export default function Dashboard({
   }
 
   return (
-    <div className="p-4">
-      <header className="mb-4 flex items-center justify-between gap-3">
+    <div className="px-4 pb-4 pt-2">
+      <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h1 className="sr-only">خانه</h1>
-        <p className="text-[0.9375rem] font-bold text-slate-600">{fmtDayLabel(Date.now())}</p>
+        <p className="text-sm text-slate-600">{fmtDayLabel(dayStart)}</p>
         <SyncChip />
       </header>
       {!isStaff && !accessFlags.readOnly && <FirstDayGuide goTo={goTo} />}
@@ -158,8 +158,8 @@ export default function Dashboard({
       {canAct && (
         <div role="group" aria-label="کارهای سریع" className="mb-4 grid grid-cols-4 gap-2">
           {ACTIONS.map((a) => (
-            <button key={a.key} type="button" aria-label={a.aria} onClick={actionFor(a.key)} className="flex min-h-[94px] flex-col items-center justify-center gap-2 rounded-[20px] border border-slate-200 bg-white px-1 py-2 text-[0.8125rem] font-extrabold text-slate-800">
-              <span className={`flex h-[46px] w-[46px] items-center justify-center rounded-2xl ${a.tint}`}><Icon name={a.icon} /></span>
+            <button key={a.key} type="button" aria-label={a.aria} onClick={actionFor(a.key)} className="flex min-h-[86px] flex-col items-center justify-center gap-1.5 rounded-2xl text-[0.8125rem] font-extrabold text-slate-800">
+              <span className={`flex h-[52px] w-[52px] items-center justify-center rounded-[18px] ${a.tint}`}><Icon name={a.icon} /></span>
               {a.label}
             </button>
           ))}

@@ -133,7 +133,7 @@ export function PartnersCard() {
       )}
       {ready && overview?.rows.map(row => {
         const p = row.partner
-        return <article key={p.id} aria-label={p.name} className="mb-4 rounded-2xl border border-[var(--border-subtle)] p-3">
+        return <article key={p.id} aria-label={p.name} className="surface mb-4 p-3">
           <PartnerBalance row={row} draws={wSince(p.name)} />
           <div className="mt-3 grid grid-cols-2 gap-2">
             {!accessFlags.readOnly && <>
