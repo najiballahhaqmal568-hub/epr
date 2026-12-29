@@ -1,8 +1,10 @@
+import { PaymentButton, RentBreakdown, type RentHistory } from './RentPayments'
 import RentOffsetButton from './RentOffsetButton'
 import { isRent, undoRentOffset } from '../../lib/rentOffset'
 import { accrued, balanceToday, payableLimit, voidContract } from '../../lib/fixedExpenses'
 import { transferableExpenses, transferExpense, undoExpenseTransfer, type TransferSource } from '../../lib/contractTransfers'
 import { ContractDateField, useContractDate } from './ContractDateField'
+import { afn } from '../../lib/financialPosting'
 import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -18,7 +20,7 @@ import {
 import { fmtDate, fmtDateShort, fmtMoney, fmtNum, parseNum } from '../../lib/format'
 import { SIDE_LABEL, SIDE_TONE, afterThis, changeWord, headline, netOfCreditor, sideOf, withAfter } from '../../lib/accountWords'
 import VariantSearchPicker from '../../components/VariantSearchPicker'
-import { Field, inputCls, Modal, PrimaryBtn } from '../../components/ui'
+import { Field, inputCls, Modal } from '../../components/ui'
 
 export default function ExpenseCreditors() {
   const [detail, setDetail] = useState<Supplier | null>(null)
@@ -110,6 +112,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
   const current = live ?? creditor
   const today = useAccountingDay()
   const contract = current.fixedContract
+  const rent = contract && isRent(current) ? { contract, payments, transfers, offsets } : undefined
   const debt = payableLimit(current)
   const due = balanceToday(current, today)
   const contractPaid = contract ? Math.max(0, Math.min(contract.total, -current.balance)) : 0
@@ -135,9 +138,9 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
           <p className="font-bold">{contract.category} · {fmtDateShort(contract.start)} تا {fmtDateShort(contract.end)}</p>
           <p>کل قرارداد: {fmtMoney(contract.total)}</p>
           <p>مصرف تا امروز: {fmtMoney(accrued(contract, today))}</p>
-          <p>پرداخت بابت قرارداد: {fmtMoney(contractPaid)}</p>
+          {rent ? <RentBreakdown rent={rent} paid={contractPaid} /> : <p>پرداخت بابت قرارداد: {fmtMoney(contractPaid)}</p>}
           {priorPaid > 0 && <p>از این جمله پیش از اپ: {fmtMoney(priorPaid)}</p>}
-          <p>باقی کل قرارداد: {fmtMoney(debt)}</p>
+          <p className="font-bold">باقی کل قرارداد: {fmtMoney(debt)}</p>
           {contract.total + current.balance < 0 && <p>طلب مازاد از شخص: {fmtMoney(-current.balance - contract.total)}</p>}
           <p className="font-bold">{due > 0 ? 'بدهی تا امروز' : 'پیش‌پرداخت مصرف‌نشده'}: {fmtMoney(Math.abs(accrued(contract, today) - contractPaid))}</p>
           {debt > 0 && <p>پرداخت بیشتر از بدهی امروز، پیش‌پرداخت روزهای آینده است.</p>}
@@ -175,7 +178,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
       )}
 
       {mode === 'prior' && contract && !accessFlags.readOnly && debt > 0 && (
-        <PriorPaymentForm creditorId={current.id!} remaining={debt} onSaved={() => setMode('none')} />
+        <PriorPaymentForm rent={rent} creditorId={current.id!} remaining={debt} onSaved={() => setMode('none')} />
       )}
 
       {mode === 'cash' && (
@@ -187,7 +190,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
           <Field label="یادداشت">
             <input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
-          <PrimaryBtn
+          <PaymentButton rent={rent} amount={afn(parseNum(amount))} method="cash" day={today}
             disabled={parseNum(amount) <= 0}
             onClick={async () => {
               try {
@@ -200,7 +203,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
             }}
           >
             ثبت پرداخت نقدی
-          </PrimaryBtn>
+          </PaymentButton>
         </div>
       )}
 
@@ -276,7 +279,9 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
           <Field label="یادداشت">
             <input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
-          <PrimaryBtn
+          <PaymentButton rent={rent} method="goods" day={today}
+            amount={lines.reduce((sum, line) => sum + line.qty * afn(line.unitPrice), 0)}
+            selection={[lines, excessMode]}
             disabled={lines.length === 0}
             onClick={async () => {
               try {
@@ -289,7 +294,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
             }}
           >
             ثبت پرداخت با کفش
-          </PrimaryBtn>
+          </PaymentButton>
         </div>
       )}
 
@@ -373,7 +378,8 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
   )
 }
 
-function PriorPaymentForm({ creditorId, remaining, onSaved }: {
+function PriorPaymentForm({ rent, creditorId, remaining, onSaved }: {
+  rent?: RentHistory
   creditorId: number
   remaining: number
   onSaved: () => void
@@ -428,7 +434,9 @@ function PriorPaymentForm({ creditorId, remaining, onSaved }: {
     {paidOn != null && paidOn > today && <p role="alert">تاریخ پرداخت نمی‌تواند در آینده باشد.</p>}
     {valid && <p className="mb-2 text-sm font-bold">باقی قرارداد پس از ثبت: {fmtMoney(remaining - value)}</p>}
     {error && <p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
-    <PrimaryBtn disabled={!valid} onClick={save}>{goods ? 'ثبت کفش قبلی بدون کسر از گدام' : 'ثبت پرداخت قبلی بدون کسر از صندوق'}</PrimaryBtn>
+    <PaymentButton rent={rent} amount={value} method={goods ? 'goods' : 'cash'} day={paidOn} disabled={!valid} onClick={save}>
+      {goods ? 'ثبت کفش قبلی بدون کسر از گدام' : 'ثبت پرداخت قبلی بدون کسر از صندوق'}
+    </PaymentButton>
   </div>
 }
 
