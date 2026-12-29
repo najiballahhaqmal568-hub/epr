@@ -1,3 +1,4 @@
+import { validRentOffset } from './rentOffsetRefs'
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { reviewCounts } from './countConflicts'
@@ -159,6 +160,13 @@ export async function encodeRefs(table: SyncTable, rec: Record<string, unknown>)
     await enc('refId', kind === 'customer' ? 'sales' : 'purchases', kind === 'customer' ? 'saleUuid' : 'purchaseUuid')
   }
   if (table === 'payments') {
+    if (out.rentOffset || out.via === 'rent') {
+      const source = await db.table(out.partyType === 'customer' ? 'customers' : 'suppliers').get(Number(out.partyId))
+      const contract = await db.suppliers.get(Number(out.contractSupplierId))
+      if (!validRentOffset(out, source, contract)) throw notArrived('suppliers')
+      delete out.partyId
+      delete out.contractSupplierId
+    }
     await enc('sarrafId', 'suppliers', 'sarrafUuid')
     await enc('lenderId', 'suppliers', 'lenderUuid')
     const direct = out.directPayment as Record<string, unknown> | undefined
@@ -297,6 +305,15 @@ export async function decodeRefs(table: SyncTable, rec: Record<string, unknown>,
     await dec(kind === 'customer' ? 'saleUuid' : 'purchaseUuid', kind === 'customer' ? 'sales' : 'purchases', 'refId')
   }
   if (table === 'payments') {
+    if (out.rentOffset || out.via === 'rent') {
+      const link = out.rentOffset as { contractUuid?: string; sourceUuid?: string } | undefined
+      if (!link?.contractUuid || !link.sourceUuid || link.sourceUuid !== out.partyUuid) throw notArrived('suppliers')
+      const source = await db.table(out.partyType === 'customer' ? 'customers' : 'suppliers').where('uuid').equals(link.sourceUuid).first()
+      const contract = await db.suppliers.where('uuid').equals(link.contractUuid).first()
+      if (!validRentOffset(out, source, contract)) throw notArrived('suppliers')
+      out.partyId = source.id
+      out.contractSupplierId = contract!.id
+    }
     await dec('sarrafUuid', 'suppliers', 'sarrafId')
     await dec('lenderUuid', 'suppliers', 'lenderId')
     const direct = out.directPayment as Record<string, unknown> | undefined
@@ -733,6 +750,14 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
   rec.deleted = row.deleted
   await writeAsRemote([...SYNC_TABLES, 'syncState'], async () => {
     const existing = await db.table(table).where('uuid').equals(row.uuid).first()
+    // A rent offset is immutable. Its only later revision is cancellation.
+    if (table === 'payments' && existing && (existing.rentOffset || rec.rentOffset)) {
+      const link = rec.rentOffset as { sourceUuid?: string; contractUuid?: string } | undefined
+      if (!link || !existing.rentOffset || existing.rentOffset.sourceUuid !== link.sourceUuid ||
+          existing.rentOffset.contractUuid !== link.contractUuid || existing.amount !== rec.amount)
+        throw new RecoverableSyncReferenceError('معلومات انتقال قرض به کرایه در دو دستگاه فرق دارد.')
+      if (existing.deleted && !rec.deleted) return
+    }
     if ((table === 'returns' && rec.saleClaim) || (table === 'sales' && row.deleted) ||
         (table === 'cashMovements' && rec.type === 'refund')) {
       // Durable across interrupted pages. Review after all linked rows arrive.

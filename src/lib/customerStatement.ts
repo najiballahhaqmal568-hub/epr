@@ -27,7 +27,7 @@ export function customerStatement(book: CustomerBook, today: number): StatementD
   const events: { date: number; delta: number; section: Section }[] = []
   const change = (table: 'sales' | 'payments' | 'returns', source: unknown) =>
     effectsOf(table, source).find(e => e.table === 'customers' && e.id === c.id)?.delta ?? 0
-  let purchases = 0, paid = 0, receipts = 0, returned = 0, refund = 0, previous = 0, freight = 0
+  let rent = 0, purchases = 0, paid = 0, receipts = 0, returned = 0, refund = 0, previous = 0, freight = 0
   for (const s of sales) {
     if (s.deleted || s.customerId !== c.id || s.directTrade?.status === 'cancelled') continue
     const delta = change('sales', s)
@@ -46,7 +46,11 @@ export function customerStatement(book: CustomerBook, today: number): StatementD
     const delta = change('payments', p)
     const rows: Line[] = []
     let heading: string
-    if (p.shipping) {
+    if (p.rentOffset) {
+      heading = 'انتقال به کرایه'
+      rent -= delta
+      rows.push(amount('کسر از قرض', -delta))
+    } else if (p.shipping) {
       heading = 'کرایهٔ بار'
       freight += delta
       rows.push(amount('سهم مشتری', p.shipping.customerShare), amount('پرداخت کرایه', p.shipping.received), amount('قرض کرایه', delta))
@@ -80,6 +84,7 @@ export function customerStatement(book: CustomerBook, today: number): StatementD
   if (!Number.isFinite(running) || Math.abs(running - c.balance) > 0.5) return null
   const summary = [amount('مجموع خرید پس از تخفیف', purchases), amount('پرداخت هنگام خرید', paid)]
   if (previous) summary.push(amount('قرض قبلی و افزایش‌های دیگر', previous))
+  if (rent) summary.push(amount('کسر از قرض بابت کرایه', rent))
   if (freight) summary.push(amount('باقی کرایهٔ بار', freight))
   summary.push(amount('رسید پول و جنس بابت قرض', receipts), amount('برگشتی کسرشده از قرض', returned))
   if (refund) summary.push(amount('برگشتی با بازپرداخت نقدی', refund))

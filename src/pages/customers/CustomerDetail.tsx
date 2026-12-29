@@ -1,3 +1,4 @@
+import RentOffsetButton from '../expenses/RentOffsetButton'
 import CreditReview from './CreditReview'
 import CustomerStatement from './CustomerStatement'
 import CollectionsReport from './CollectionsReport'
@@ -139,6 +140,7 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
           ویرایش حساب
         </button>
         {!accessFlags.readOnly && role === 'owner' && <button className="party-action" disabled={c.balance <= 0} aria-describedby={c.balance <= 0 ? 'goods-receipt-disabled-reason' : undefined} onClick={() => receiptEnabled ? setReceiptEntry(true) : setReceiptEnable(true)}>کفش گرفتیم</button>}
+        {c.balance > 0 && c.uuid && !mismatch && <RentOffsetButton debtorUuid={c.uuid} />}
       </div>
       {!accessFlags.readOnly && role === 'owner' && c.balance <= 0 && <p id="goods-receipt-disabled-reason" className="mb-3 text-xs text-slate-500">برای گرفتن کفش بابت طلب، مشتری باید به ما بدهکار باشد (باید بگیریم).</p>}
 
@@ -252,6 +254,7 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
               {r.source?.table === 'payments' && (
                 (() => {
                   const p = (payments ?? []).find((x) => x.id === r.source!.id)
+                  if (p?.rentOffset) return <p className="mt-1 text-xs text-slate-500">برگشت انتقال از دفتر کرایه</p>
                   if (p?.directPayment) return <button className="mt-2 rounded-lg bg-teal-50 p-2 text-xs font-bold text-teal-800" onClick={() => setDirectUuid(p.directPayment!.tradeUuid)}>جزئیات فروش مستقیم</button>
                   if (p?.goodsReceipt) return <button className="mt-2 rounded-lg bg-teal-50 p-2 text-xs font-bold text-teal-800" onClick={() => setReceiptUuid(p.goodsReceipt!.receiptUuid)}>جزئیات دریافت جنس</button>
                   if (p?.shipping) return <p className="mt-1 text-xs text-slate-500">مدیریت کرایه از جزئیات فروش</p>
@@ -299,7 +302,7 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
             // «تاریخچه»: کی ثبت شد، چه کسی، و هر اصلاح با دلیلش — فقط برای سندهای عادی
             if (r.source?.table === 'payments') {
               const p = (payments ?? []).find((x) => x.id === r.source!.id)
-              if (!p || p.directPayment || p.goodsReceipt || p.shipping) return null
+              if (!p || p.rentOffset || p.directPayment || p.goodsReceipt || p.shipping) return null
               return <HistoryToggle label={r.label}>{() => <PaymentTimeline payment={p} created={p.amount < 0 ? 'قرض قبلی نوشته شد' : 'پول دریافت شد'} />}</HistoryToggle>
             }
             if (r.source?.table === 'sales') {

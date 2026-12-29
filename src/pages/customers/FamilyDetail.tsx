@@ -47,7 +47,7 @@ export function FamilyDetail({
     if (p.amount < 0) {
       events.push({ date: p.date, who: nameOf.get(p.partyId) ?? '', label: p.note ?? 'قرض قبلی', amount: -p.amount, red: true })
     } else {
-      events.push({ date: p.date, who: nameOf.get(p.partyId) ?? '', label: p.goodsReceipt ? `دریافت جنس بابت طلب — ${itemsLabel(p.goodsReceipt.snapshot.lines)}` : 'دریافت پول', amount: p.amount, red: false })
+      events.push({ date: p.date, who: nameOf.get(p.partyId) ?? '', label: p.rentOffset ? 'انتقال به کرایه' : p.goodsReceipt ? `دریافت جنس بابت طلب — ${itemsLabel(p.goodsReceipt.snapshot.lines)}` : 'دریافت پول', amount: p.amount, red: false })
     }
   })
   events.sort((a, b) => b.date - a.date)

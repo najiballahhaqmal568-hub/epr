@@ -282,6 +282,9 @@ export function landingUnpaidOf(p: Purchase): number {
 }
 
 export interface Payment extends Synced {
+  /** Non-cash setoff against a rent contract. Local IDs are resolved from UUIDs on sync. */
+  rentOffset?: { contractUuid: string; contractName: string; sourceUuid: string }
+  contractSupplierId?: number
   cashPostingUuid?: string
   cashReversalUuid?: string
   /** تاریخ شروع سهم؛ date تاریخ ثبت تبدیل قرض به سرمایه است. */
@@ -300,7 +303,7 @@ export interface Payment extends Synced {
   amount: number
   note?: string
   /** سرچشمهٔ پول: صندوق، صراف، قرض‌دهنده، یا قرض قبلیِ بدون حرکت صندوق */
-  via?: 'cash' | 'sarraf' | 'lender' | 'opening' | 'goods'
+  via?: 'cash' | 'sarraf' | 'lender' | 'opening' | 'goods' | 'rent'
   sarrafId?: number
   sarrafName?: string
   /** سهم همین پرداخت که صراف داده است؛ باقی مبلغ از صندوق پرداخت شده. اسناد قدیمیِ صراف بدون این فیلد کاملاً صرافی‌اند. */

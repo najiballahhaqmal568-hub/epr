@@ -109,7 +109,7 @@ export function buildCustomerLedger(sales: Sale[], payments: Payment[], returns:
     events.push({
       key: `p${p.id}`,
       date: p.date,
-      label: p.goodsReceipt ? 'دریافت جنس بابت طلب' : p.directPayment?.route === 'customerToSupplier' ? 'مشتری مستقیم به فروشنده داده — بدون صندوق' : p.directPayment?.route === 'customerCash' ? 'رسید' : p.shipping ? 'کرایهٔ بار' : p.amount < 0 ? (p.note?.trim() || 'قرض قبلی') : 'دریافت پول',
+      label: p.rentOffset ? 'انتقال به کرایه' : p.goodsReceipt ? 'دریافت جنس بابت طلب' : p.directPayment?.route === 'customerToSupplier' ? 'مشتری مستقیم به فروشنده داده — بدون صندوق' : p.directPayment?.route === 'customerCash' ? 'رسید' : p.shipping ? 'کرایهٔ بار' : p.amount < 0 ? (p.note?.trim() || 'قرض قبلی') : 'دریافت پول',
       note: p.shipping
         ? [`کل ${fmtNum(p.shipping.total)} — سهم مشتری ${fmtNum(p.shipping.customerShare)} — دریافت نقدی ${fmtNum(p.shipping.received)}`, p.note, correctionNote].filter(Boolean).join(' · ')
         : p.amount < 0 ? undefined : [receiptDestination, p.note, correctionNote].filter(Boolean).join(' · ') || undefined,
@@ -146,6 +146,7 @@ export function buildCustomerLedger(sales: Sale[], payments: Payment[], returns:
 }
 
 export interface LenderAccountSummary {
+  rentOffset: number
   openingLoan: number
   cashReceived: number
   directSupplier: number
@@ -163,6 +164,7 @@ export interface LenderAccountSummary {
 /** جمع دسته‌ها جدا می‌ماند؛ net همان عدد نهایی حساب قرض‌دهنده است. */
 export function summarizeLenderAccount(payments: Payment[], lenderId: number): LenderAccountSummary {
   const out: LenderAccountSummary = {
+    rentOffset: 0,
     openingLoan: 0,
     cashReceived: 0,
     directSupplier: 0,
@@ -179,7 +181,8 @@ export function summarizeLenderAccount(payments: Payment[], lenderId: number): L
   for (const p of payments) {
     if (p.deleted || p.partyType !== 'supplier') continue
     if (p.partyId === lenderId) {
-      if (p.amount < 0) {
+      if (p.rentOffset) out.rentOffset += -p.amount
+      else if (p.amount < 0) {
         if (p.via === 'opening') out.openingLoan += -p.amount
         else out.cashReceived += -p.amount
       } else if (p.lenderOpening && p.lenderAction === 'cashRepayment') out.previousCashRepaid += p.amount
@@ -195,6 +198,7 @@ export function summarizeLenderAccount(payments: Payment[], lenderId: number): L
     }
   }
   out.net =
+    out.rentOffset +
     out.openingLoan +
     out.cashReceived +
     out.directSupplier -
@@ -216,6 +220,7 @@ export function buildLenderLedger(payments: Payment[], lenderId: number, sales: 
     if (p.deleted) return []
     if (p.partyType !== 'supplier') return []
     if (p.partyId === lenderId) {
+      if (p.rentOffset) return [{ key: 'p' + p.id, date: p.date, label: 'انتقال به کرایه', note: p.note, delta: -p.amount }]
       const baseLabel =
         p.amount < 0
           ? p.via === 'opening'

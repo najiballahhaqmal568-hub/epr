@@ -56,6 +56,10 @@ export async function mergeShopRecords(data: Backup, conflicts: SyncStateRow[], 
         const financial = ['sales','purchases','payments','expenses','returns','cashMovements','adjustments'].includes(table)
         const differs = ['amount','total','paid','cashPaid','creditAmount','qtyChange','correctedByUuid','correctionOfUuid']
           .some(k => (row[k] ?? null) !== (existing[k] ?? null))
+        if (table === 'payments' && (row.rentOffset || existing.rentOffset)) {
+          const link = row.rentOffset as Row | undefined
+          if (link?.sourceUuid !== existing.rentOffset?.sourceUuid || link?.contractUuid !== existing.rentOffset?.contractUuid) throw invalid()
+        }
         if (financial && (!!row.deleted !== !!existing.deleted || differs)) {
           throw new Error('نسخه‌های یک سند مالی با هم فرق دارند. ادغام لغو شد و هیچ تغییری ثبت نشد. هر دو بکاپ را نگه دارید و سند را بررسی کنید.')
         }

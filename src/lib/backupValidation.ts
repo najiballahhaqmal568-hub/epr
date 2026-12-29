@@ -1,3 +1,4 @@
+import { validRentOffset } from './rentOffsetRefs'
 import { SYNC_TABLES, type SyncTable } from '../db'
 
 type Row = Record<string, unknown>
@@ -77,6 +78,11 @@ export function validateBackup(version: unknown, data: Record<string, Row[]>, re
     }
     link('customers', row.customerId)
     link('expenseCategories', row.categoryId)
+    if (table === 'payments' && (row.rentOffset || row.via === 'rent' || row.contractSupplierId != null)) {
+      const person = data[row.partyType === 'customer' ? 'customers' : 'suppliers']?.find(s => s.id === row.partyId)
+      const account = data.suppliers?.find(s => s.id === row.contractSupplierId)
+      if (!validRentOffset(row, person, account)) invalid('انتقال به کرایه')
+    }
     if (table === 'expenses' && (row.contractTransfer || row.contractSupplierId != null)) {
       const account = data.suppliers?.find(s => s.id === row.contractSupplierId)
       const transfer = row.contractTransfer as Row | undefined

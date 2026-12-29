@@ -56,7 +56,7 @@ export function computeCustomerBalances(sales: Sale[], payments: Payment[], retu
 export function computeSupplierBalances(purchases: Purchase[], payments: Payment[], returns: ReturnDoc[], expenses: Expense[] = []): Map<number, number> {
   return foldEffects([
     { table: 'purchases', rows: purchases },
-    { table: 'payments', rows: payments.filter((p) => p.partyType === 'supplier' || p.directPayment?.route === 'customerToSupplier') },
+    { table: 'payments', rows: payments.filter((p) => p.partyType === 'supplier' || p.rentOffset || p.directPayment?.route === 'customerToSupplier') },
     { table: 'expenses', rows: expenses },
     { table: 'returns', rows: returns }
   ]).supplierBalance

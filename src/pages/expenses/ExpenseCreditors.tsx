@@ -1,3 +1,5 @@
+import RentOffsetButton from './RentOffsetButton'
+import { isRent, undoRentOffset } from '../../lib/rentOffset'
 import { accrued, balanceToday, payableLimit, voidContract } from '../../lib/fixedExpenses'
 import { transferableExpenses, transferExpense, undoExpenseTransfer, type TransferSource } from '../../lib/contractTransfers'
 import { ContractDateField, useContractDate } from './ContractDateField'
@@ -74,6 +76,9 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
     () => db.expenses.filter((e) => !e.deleted && e.creditorId === creditor.id && (e.creditAmount ?? 0) > 0).reverse().sortBy('date'),
     [creditor.id]
   )
+  const offsets = useLiveQuery(() => creditor.fixedContract
+    ? db.payments.filter(p => !p.deleted && !!p.rentOffset && p.contractSupplierId === creditor.id).toArray()
+    : [], [creditor.id])
   const transfers = useLiveQuery(() => creditor.fixedContract
     ? db.expenses.filter(e => !e.deleted && e.contractSupplierId === creditor.id && !!e.contractTransfer).toArray()
     : [], [creditor.id])
@@ -153,6 +158,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
           <button className="rounded-xl bg-amber-600 py-2 font-bold text-white" onClick={() => { setMode(mode === 'goods' ? 'none' : 'goods'); reset() }}>
             کفش دادیم
           </button>
+          {isRent(current) && current.uuid && <RentOffsetButton contractUuid={current.uuid} />}
           {contract && <button className="col-span-2 rounded-xl bg-teal-800 py-2 font-bold text-white"
             onClick={() => { setMode(mode === 'transfer' ? 'none' : 'transfer'); reset() }}>
             انتقال از مصارف قبلی
@@ -174,7 +180,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
 
       {mode === 'cash' && (
         <div className="mb-3 rounded-xl border border-teal-200 bg-teal-50 p-3">
-          {contract && <p className="mb-2 text-sm">این پرداخت از صندوق کم می‌شود. اگر قبلاً ثبت کرده‌اید، «انتقال از مصارف قبلی» را بزنید.</p>}
+          {contract && <p className="mb-2 text-sm">این پرداخت از صندوق کم می‌شود. اگر قبلاً در مصارف ثبت کرده‌اید، «انتقال از مصارف قبلی» را بزنید.{isRent(current) && ' اگر به قرض نوشته‌اید، «انتقال از قرض‌ها» را بزنید.'}</p>}
           <Field label="مبلغ پرداخت *">
             <input className={inputCls} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </Field>
@@ -201,7 +207,7 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
       {mode === 'goods' && (
         <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
           <p className="mb-2 text-xs text-amber-800">قیمت توافقی از {contract ? 'باقی کل قرارداد' : 'قرض'} کم می‌شود. فایده یا زیان کفش در راپور امروز حساب می‌شود.</p>
-          {contract && <p className="mb-2 text-sm">کفش از گدام کم می‌شود. اگر قبلاً ثبت کرده‌اید، «انتقال از مصارف قبلی» را بزنید.</p>}
+          {contract && <p className="mb-2 text-sm">کفش از گدام کم می‌شود. اگر قبلاً در مصارف ثبت کرده‌اید، «انتقال از مصارف قبلی» را بزنید.{isRent(current) && ' اگر به قرض نوشته‌اید، «انتقال از قرض‌ها» را بزنید.'}</p>}
           <Field label="کفش موجود در گدام *">
             <VariantSearchPicker
               options={options}
@@ -288,13 +294,17 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
       )}
 
       <p className="mb-2 font-bold text-slate-700">{contract ? 'پرداخت‌های قرارداد' : 'دفتر حساب مصرف'}</p>
-      {contract && !accessFlags.readOnly && payments?.length === 0 && transfers?.length === 0 && <button className="min-h-11 text-sm font-bold text-red-700"
+      {contract && !accessFlags.readOnly && payments?.length === 0 && transfers?.length === 0 && offsets?.length === 0 && <button className="min-h-11 text-sm font-bold text-red-700"
         onClick={async () => {
           if (!confirm('قرارداد اشتباه بوده و تمام مصارف روزانهٔ آن برگشت شود؟')) return
           try { await voidContract(current.id!); onClose() }
           catch (e) { setError(e instanceof Error ? e.message : String(e)) }
         }}>ابطال قرارداد اشتباه</button>}
       {withAfter([...(expenses ?? []).map((e) => ({ date: e.date, label: e.categoryName, change: -(e.creditAmount ?? 0), kind: 'expense' as const, id: e.id!, note: e.note })),
+        ...(offsets ?? []).map(p => ({
+          date: p.date, kind: 'offset' as const, id: p.id!, payment: p, change: Math.abs(p.amount),
+          label: 'انتقال از قرض ' + p.partyName, note: p.note
+        })),
         ...(transfers ?? []).map(e => ({
           date: e.date, kind: 'transfer' as const, id: e.id!, expense: e, change: e.amount,
           label: e.contractTransfer?.method === 'goods' ? 'انتقال از مصارف — کفش' : 'انتقال از مصارف — پول نقد',
@@ -326,6 +336,14 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
                   : <p className="text-xs text-slate-500">{changeWord(row.change)}</p>)}
               </div>
             </div>
+            {row.kind === 'offset' && !accessFlags.readOnly && !accessFlags.isStaff && (
+              <button className="mt-1 min-h-11 w-full border-t text-sm font-bold text-red-700"
+                onClick={async () => {
+                  if (!confirm(fmtMoney(row.change) + ' به قرض ' + row.payment.partyName + ' و باقی کرایه برگردد؟')) return
+                  try { await undoRentOffset(current, row.payment) }
+                  catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+                }}>برگشت انتقال به قرض</button>
+            )}
             {row.kind === 'transfer' && !accessFlags.readOnly && (
               <button className="mt-1 min-h-11 w-full border-t text-sm font-bold text-red-700"
                 onClick={async () => {

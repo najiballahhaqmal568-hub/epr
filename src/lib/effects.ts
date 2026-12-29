@@ -61,6 +61,7 @@ export function effectsOf(table: DocTable, doc: unknown): Effect[] {
     const p = doc as Payment
     // مبلغ منفی = «قرض قبلی»، پس همین یک قاعده هر دو حالت را می‌گیرد
     out.push(p.partyType === 'customer' ? debt(p.partyId, -p.amount) : owed(p.partyId, -p.amount))
+    if (p.rentOffset) out.push(owed(p.contractSupplierId, -Math.abs(p.amount)))
     // مشتری مستقیم به فروشنده پرداخته: هم قرض مشتری و هم قرض فروشنده کم می‌شود.
     // این مسیر صندوق، صراف یا قرض‌دهندهٔ ضمنی ندارد.
     if (p.directPayment?.route === 'customerToSupplier') {

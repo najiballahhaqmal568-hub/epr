@@ -1,3 +1,4 @@
+import RentOffsetButton from '../expenses/RentOffsetButton'
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { netWorth } from '../../lib/networth'
@@ -330,10 +331,12 @@ export function LenderDetailModal({ lender, onClose }: { lender: Supplier; onClo
         })()}
       </div>
 
+      {owed < 0 && l.uuid && <div className="mb-3"><RentOffsetButton debtorUuid={l.uuid} /></div>}
       <details className="mb-3 rounded-xl border border-slate-200 bg-white p-3 text-sm">
         <summary className="cursor-pointer font-bold text-slate-700">خلاصهٔ کامل رفت‌وآمدها</summary>
         {summary ? <div className="mt-2 space-y-1 text-xs">
           <SummaryRow label="قرض قبلی" value={summary.openingLoan} plus />
+          {summary.rentOffset > 0 && <SummaryRow label="انتقال به کرایه" value={summary.rentOffset} plus />}
           <SummaryRow label="دریافت نقدی قرض" value={summary.cashReceived} plus />
           <SummaryRow label="پرداخت مستقیم فروشنده" value={summary.directSupplier} plus />
           <SummaryRow label="پرداخت نقدی قرض" value={summary.cashRepaid} />
