@@ -96,6 +96,7 @@ console.log('✅ جنس بدون قیمت خرید با هشدار سرخ نشا
 
 // و فورم دیگر اجازه نمی‌دهد جنس نو بدون قیمت خرید ثبت شود
 await page.click('button:has-text("بوت جدید")')
+await page.getByRole('button', {name:'ثبت با سایز و رنگ یا کارتن'}).click()
 await page.waitForSelector('text=جنس کارتنی جدید')
 await page.click('text=ثبت عادی بدون کارتن')
 await page.waitForSelector('text=نام بوت', { timeout: 10000 })

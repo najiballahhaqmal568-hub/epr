@@ -1,3 +1,4 @@
+import SimpleStockModal from './SimpleStockModal'
 import DuplicateNameHint from '../../components/DuplicateNameHint'
 import { useSubmitOnce } from '../../lib/useSubmitOnce'
 import ProductPhotoPicker from './ProductPhotoPicker'
@@ -20,6 +21,7 @@ export function StockCartonWizard({
   onClassic: (draft: ProductDraft) => void
   onClose: () => void
 }) {
+  const [simple, setSimple] = useState(true)
   const [step, setStep] = useState(1)
   const submit = useSubmitOnce()
   const [name, setName] = useState('')
@@ -95,6 +97,15 @@ export function StockCartonWizard({
       setError(e instanceof Error ? e.message : String(e))
     }
   }
+
+  if (simple) return <SimpleStockModal onClose={onClose} onDetailed={draft => {
+    setName(draft.name)
+    setPhoto(draft.photo)
+    setCost(draft.cost)
+    setRetail(draft.retail)
+    setWholesale(draft.wholesale)
+    setSimple(false)
+  }} />
 
   const stepDot = (n: number) => (
     <span key={n} className={`h-2 w-2 rounded-full ${step === n ? 'bg-[var(--action)]' : step > n ? 'bg-teal-300' : 'bg-slate-200'}`} />

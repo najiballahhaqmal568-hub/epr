@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useSubmitOnce } from '../../lib/useSubmitOnce'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type PurchaseLine, type Product } from '../../db'
-import { addPurchase } from '../../lib/ops'
+import { db, type Product } from '../../db'
+import { postPurchase, type PurchaseEntry } from '../../lib/simpleStock'
+import SimpleStockModal from '../inventory/SimpleStockModal'
 import { fmtNum, fmtMoney, parseNum } from '../../lib/format'
 import QtyControl from '../../components/QtyControl'
 import CartonWizardModal from './CartonWizardModal'
@@ -11,7 +12,9 @@ import { bestMatches } from '../../lib/search'
 
 export function NewPurchaseModal({ onClose }: { onClose: () => void }) {
   const [supplierId, setSupplierId] = useState<number | ''>('')
-  const [lines, setLines] = useState<PurchaseLine[]>([])
+  const [lines, setLines] = useState<PurchaseEntry[]>([])
+  const [simple, setSimple] = useState(false)
+  const nextDraftId = useRef(-1)
   const [paidStr, setPaidStr] = useState('')
   const [paidTouched, setPaidTouched] = useState(false)
   const submit = useSubmitOnce()
@@ -74,7 +77,7 @@ export function NewPurchaseModal({ onClose }: { onClose: () => void }) {
     if (!supplier) return setError('تأمین‌کننده را دوباره انتخاب کنید')
     if (hawala > 0 && !sf) return setError('صراف را دوباره انتخاب کنید')
     try {
-      await addPurchase({
+      await postPurchase({
         date: Date.now(),
         supplierId: supplierId as number,
         supplierName: supplier?.name ?? '',
@@ -148,7 +151,7 @@ export function NewPurchaseModal({ onClose }: { onClose: () => void }) {
                 className="flex w-full items-center justify-between border-b border-slate-100 bg-white px-3 py-2 text-right last:border-0 active:bg-teal-50"
               >
                 <span>
-                  {p.name} — {v.size} {v.color}
+                  {p.name}{(v.size || v.color) && ' — ' + [v.size, v.color].filter(Boolean).join(' ')}
                 </span>
                 <span className="text-sm text-slate-500">{fmtMoney(v.purchasePrice)}</span>
               </button>
@@ -157,6 +160,9 @@ export function NewPurchaseModal({ onClose }: { onClose: () => void }) {
         </div>
       )}
 
+      <button type="button" onClick={() => setSimple(true)} className="primary-button mb-2">
+        ＋ جنس جدید بدون سایز و رنگ
+      </button>
       <button
         onClick={() => setNpWizard(true)}
         className="mb-3 w-full rounded-xl border border-slate-200 bg-white py-2.5 text-sm font-bold text-[var(--action)]"
@@ -165,7 +171,7 @@ export function NewPurchaseModal({ onClose }: { onClose: () => void }) {
       </button>
 
       {lines.map((l, i) => (
-        <div key={l.variantId} className="mb-2 flex items-center gap-2 rounded-xl bg-slate-50 p-2">
+        <div key={l.variantId} className="mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2">
           <div className="flex-1">
             <p className="text-sm font-bold">
               {l.productName} {l.size} {l.color}
@@ -173,6 +179,7 @@ export function NewPurchaseModal({ onClose }: { onClose: () => void }) {
             <input
               className="mt-1 w-28 rounded-lg border border-slate-300 px-2 py-1 text-sm"
               inputMode="numeric"
+              aria-label={`قیمت خرید ${l.productName}`}
               value={l.unitCost}
               onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, unitCost: parseNum(e.target.value) } : x)))}
             />
@@ -266,6 +273,13 @@ export function NewPurchaseModal({ onClose }: { onClose: () => void }) {
           ثبت خرید
         </button>
       </div>
+      {simple && <SimpleStockModal initialName={search.trim()} onClose={() => setSimple(false)}
+        onPurchase={item => {
+          const variantId = nextDraftId.current--
+          setLines(current => [...current, { variantId, productName: item.name, size: '', color: '',
+            qty: item.qty, unitCost: item.cost, newItem: item }])
+          setSearch('')
+        }} />}
       {npWizard && (
         <CartonWizardModal
           variants={[]}

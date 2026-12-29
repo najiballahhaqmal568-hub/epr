@@ -46,7 +46,7 @@ export function stockTotals(rows: StockLine[]) {
 function rankBy(rows: StockLine[], field: 'size' | 'color') {
   const counts = new Map<string, { label: string; qty: number }>()
   for (const row of rows) {
-    const label = row.variant[field].trim() || 'نامعلوم'
+    const label = row.variant[field].trim()
     const key = normalizeSearch(label)
     const item = counts.get(key) ?? { label, qty: 0 }
     item.qty += row.sold

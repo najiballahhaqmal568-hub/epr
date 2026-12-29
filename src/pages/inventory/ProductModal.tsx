@@ -23,6 +23,8 @@ export function ProductModal({
   draft?: ProductDraft | null
   onClose: () => void
 }) {
+  const simpleRow = (form: VariantForm) => !!form.id && variants.some(v => v.id === form.id && !v.size && !v.color)
+  const simple = variants.length === 1 && !variants[0].size && !variants[0].color
   const [name, setName] = useState(product?.name ?? draft?.name ?? '')
   const submit = useSubmitOnce()
   const [brand, setBrand] = useState(product?.brand ?? draft?.brand ?? '')
@@ -109,7 +111,8 @@ export function ProductModal({
 
   async function save() {
     if (!name.trim()) return setError('نام بوت را بنویسید')
-    const valid = forms.filter((f) => f.size.trim())
+    const valid = forms.filter((f) => f.size.trim() || simpleRow(f))
+    if (simple && !Number.isSafeInteger(parseNum(forms[0].stockQty))) return setError('تعداد جوره باید عدد صحیح باشد.')
     if (!valid.length) return setError('حداقل یک سایز اضافه کنید')
     if (effectivePairsPerCarton <= 0) return setError('تعداد جفت در هر کارتن را درست بنویسید')
     if (parseNum(reorderCartons) <= 0) return setError('حد خرید مجدد کارتنی را درست بنویسید')
@@ -211,19 +214,21 @@ export function ProductModal({
       </section>
 
       <section aria-label="سایزها، رنگ‌ها و قیمت‌ها" className="product-form-section">
-      <p className="mb-2 font-bold text-slate-700">سایزها و رنگ‌ها</p>
+      <p className="mb-2 font-bold text-slate-700">{simple ? 'تعداد و قیمت فی جوره' : 'سایزها و رنگ‌ها'}</p>
       {forms.map((f, i) => (
         <div key={i} className="mb-3 rounded-xl border border-slate-200 p-3">
           {f.id && variants.find((v) => v.id === f.id)?.sku && (
             <p className="mb-1 text-xs text-slate-400">کود: {variants.find((v) => v.id === f.id)!.sku}</p>
           )}
           <div className="grid grid-cols-2 gap-2">
+            {simpleRow(f) ? (!simple && <p>بدون سایز و رنگ</p>) : <>
             <Field label="سایز *">
               <input className={inputCls} value={f.size} onChange={(e) => setForm(i, { size: e.target.value })} placeholder="۴۲" />
             </Field>
             <Field label="رنگ">
               <input className={inputCls} value={f.color} onChange={(e) => setForm(i, { color: e.target.value })} placeholder="سیاه" />
             </Field>
+            </>}
             <Field label="قیمت خرید">
               <input className={inputCls} inputMode="numeric" value={f.purchasePrice} onChange={(e) => setForm(i, { purchasePrice: e.target.value })} />
             </Field>
@@ -236,9 +241,9 @@ export function ProductModal({
             <Field label="قیمت عمده">
               <input className={inputCls} inputMode="numeric" value={f.wholesalePrice} onChange={(e) => setForm(i, { wholesalePrice: e.target.value })} />
             </Field>
-            <Field label="در هر کارتن (اختیاری)">
+            {!simpleRow(f) && <Field label="در هر کارتن (اختیاری)">
               <input className={inputCls} inputMode="numeric" value={f.cartonQty} onChange={(e) => setForm(i, { cartonQty: e.target.value })} placeholder="۰" />
-            </Field>
+            </Field>}
           </div>
           {forms.length > 1 && (
             <button className="text-sm text-red-600" onClick={() => setForms((fs) => fs.filter((_, j) => j !== i))}>
@@ -247,12 +252,12 @@ export function ProductModal({
           )}
         </div>
       ))}
-      <button
+      {!simple && <button
         className="mb-2 w-full rounded-xl border border-dashed border-teal-600 py-2 text-teal-700"
         onClick={() => setForms((fs) => [...fs, emptyVariant()])}
       >
         ＋ افزودن سایز دیگر
-      </button>
+      </button>}
       </section>
 
       <section aria-label="تنظیم خرید مجدد و کارتن" className="product-form-section">
@@ -276,10 +281,10 @@ export function ProductModal({
         <p className="text-xs text-slate-500">
           {cartonCompositionPairs > 0
             ? `از شماره‌بندی داخل کارتن حساب شد: ${fmtNum(cartonCompositionPairs)} جفت.`
-            : 'همهٔ رنگ‌ها و سایزهای این جنس یکجا حساب می‌شود. پیش‌فرض: یک کارتن ۱۲ جفتی.'}
+            : simple ? 'حد خرید مجدد از تعداد مجموع جوره حساب می‌شود.' : 'همهٔ رنگ‌ها و سایزهای این جنس یکجا حساب می‌شود. پیش‌فرض: یک کارتن ۱۲ جفتی.'}
         </p>
       </div>
-      {!showBulk ? (
+      {simple ? null : !showBulk ? (
         <button
           className="mb-4 w-full rounded-xl border border-dashed border-amber-500 py-2 text-amber-700"
           onClick={() => setShowBulk(true)}

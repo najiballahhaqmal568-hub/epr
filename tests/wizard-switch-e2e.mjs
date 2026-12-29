@@ -10,6 +10,7 @@ try {
   await page.getByRole('navigation').getByRole('button', { name: 'بیشتر', exact: true }).click()
   await page.getByRole('button', { name: /^گدام و خرید/ }).click()
   await page.getByRole('button', { name: /بوت جدید/ }).click()
+  await page.getByRole('button', {name:'ثبت با سایز و رنگ یا کارتن'}).click()
   await page.getByRole('heading', { name: /جنس کارتنی جدید/ }).waitFor()
   await page.locator('input[placeholder="مثلاً اسکچرز"]').fill('چرمی شهرت')
   await page.locator('input[placeholder="خاکی"]').fill('سرخ')

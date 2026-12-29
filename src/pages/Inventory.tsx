@@ -344,7 +344,7 @@ export default function Inventory({
                           v.stockQty <= 0 ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-600'
                         }`}
                       >
-                        {v.size} {v.color}: {fmtNum(v.stockQty)}
+                        {[v.size, v.color].filter(Boolean).join(' ') || 'موجودی'}: {fmtNum(v.stockQty)}
                         {v.stockQty <= 0 ? ' · تمام' : ''}
                         <span className="block font-bold">
                           {v.purchasePrice > 0 ? `خرید فی جوره: ${fmtMoney(v.purchasePrice)}` : 'قیمت خرید ثبت نشده'}

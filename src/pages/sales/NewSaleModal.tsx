@@ -102,6 +102,8 @@ export function NewSaleModal({
   const [bookPage, setBookPage] = useState(draft?.bookPage ?? '')
   const [newCustomer, setNewCustomer] = useState(false)
   const [search, setSearch] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
+  const [showList, setShowList] = useState<boolean | null>(null)
   // بوتی که با عکس پیدا و لمس شد و بیش از یک سایز موجود دارد — کارتش باز می‌ماند تا سایز انتخاب شود
   const [photoPick, setPhotoPick] = useState<number | null>(null)
   const [error, setError] = useState('')
@@ -154,23 +156,67 @@ export function NewSaleModal({
     .sort((a, b) => (b.sold !== a.sold ? b.sold - a.sold : b.stock - a.stock))
     .slice(0, 24)
 
+  // A short shelf is useful for repeat taps. A long catalogue must never push the cart away.
+  const compactShelf = quickProducts.length <= 2 && quickProducts.every(e => e.vs.length <= 4)
+  const listOpen = showList ?? compactShelf
   const matches =
     search.trim() && variants && products
       ? bestMatches(variants, search, (v) => {
           const p = productMap.get(v.productId)
           return p ? `${p.name} ${p.brand ?? ''} ${v.size} ${v.color} ${v.sku ?? ''}` : null
-        })
+        }, variants.length)
       : []
+  const grouped = new Map<number, Variant[]>()
+  for (const v of matches) {
+    const group = grouped.get(v.productId)
+    if (group) group.push(v)
+    else if (grouped.size < 12) grouped.set(v.productId, [v])
+  }
 
   // جنس‌های کارتن‌دارِ مطابق جستجو — برای فروش کارتنی
-  const cartonProducts = [
-    ...new Map(
-      matches
-        .map((v) => productMap.get(v.productId)!)
-        .filter((p) => (p.carton?.items.length ?? 0) > 0)
-        .map((p) => [p.id!, p])
-    ).values()
-  ]
+  const cartonProducts = [...grouped.keys()].map(id => productMap.get(id)!).filter(p => p.carton?.items.length)
+
+  function choosePayment(mode: PaymentMode) {
+    const fields = paymentFieldsFor(mode)
+    setExpenseMode(false)
+    setPaidTouched(fields.paidTouched)
+    setPaidStr(fields.paidStr)
+    if (mode !== 'cash') setShowCust(true)
+  }
+
+  function showCart(id?: number) {
+    requestAnimationFrame(() => {
+      const cart = cartRef.current
+      if (!cart) return
+      const row = id && cart.querySelector<HTMLElement>(`[data-flip-key="${id}"]`)
+      const target = row || cart
+      target.scrollIntoView({ block: 'start' })
+      target.focus({ preventScroll: true })
+    })
+  }
+
+  function finishSelection(id?: number) {
+    const collapse = Boolean(search.trim()) || !compactShelf || photoPick !== null
+    if (collapse) setShowList(false)
+    if (collapse || pickerFor !== null) {
+      showCart(id)
+      // Closing a picker pops its history entry. Browsers may restore the
+      // search scroll position after the cart has already received focus.
+      if (pickerFor !== null) {
+        const afterPicker = () => requestAnimationFrame(() => {
+          const active = document.activeElement
+          if (active instanceof HTMLElement && cartRef.current?.contains(active) && active.tabIndex === -1) {
+            active.scrollIntoView({ block: 'start' })
+          }
+        })
+        window.addEventListener('popstate', afterPicker, { once: true })
+        window.setTimeout(() => window.removeEventListener('popstate', afterPicker), 1000)
+      }
+    }
+    setSearch('')
+    setPhotoPick(null)
+    setPickerFor(null)
+  }
 
   /** چند کارتن کامل از این جنس در گدام موجود است؟ */
   function cartonsInStock(p: Product): number {
@@ -200,6 +246,7 @@ export function NewSaleModal({
       }
       return out
     })
+    finishSelection()
     // قیمت کارتنی: تفاوت با مجموع فی‌جوړه به شکل تخفیف ثبت می‌شود تا مجموع دقیقاً قیمت کارتن شود
     if (saleType === 'wholesale' && p.carton?.price) {
       const vs2 = variants?.filter((v) => v.productId === p.id) ?? []
@@ -287,7 +334,7 @@ export function NewSaleModal({
   }
 
   function addLine(v: Variant, n = 1) {
-    if (n > remainingQty(v)) return setError('تمام موجودی این سایز و رنگ انتخاب شده است')
+    if (n > remainingQty(v)) return setError('تمام موجودی این جنس انتخاب شده است')
     const p = productMap.get(v.productId)!
     const price = saleType === 'retail' ? v.retailPrice : v.wholesalePrice
     setLines((ls) => {
@@ -295,7 +342,7 @@ export function NewSaleModal({
       if (i >= 0) return ls.map((l, j) => (j === i ? { ...l, qty: l.qty + n } : l))
       return [...ls, { variantId: v.id!, productName: p.name, size: v.size, color: v.color, qty: n, unitPrice: price }]
     })
-    setSearch('')
+    finishSelection(v.id)
   }
 
   /** با لمس فروشنده: اگر فقط یک سایز موجود دارد همان به سبد می‌رود، وگرنه کارت سایزهایش باز می‌شود */
@@ -424,6 +471,14 @@ export function NewSaleModal({
   /** کارت یک مدل با کاشی‌های سایز — هم در «اجناس موجود» و هم برای بوتی که با عکس پیدا شد */
   const modelCard = (e: ModelEntry) => {
     const vs = [...e.vs].sort((x, y) => x.color.localeCompare(y.color) || parseNum(x.size) - parseNum(y.size))
+    const single = vs[0]
+    if (vs.length === 1 && !single.size && !single.color) {
+      return <button key={single.id} type="button" className="sale-product-card sale-simple-row"
+        disabled={!remainingQty(single)} onClick={() => addLine(single)}>
+        <span><b>{e.p.name}</b><small>{fmtNum(remainingQty(single))} جوره</small></span>
+        <b>{fmtMoney(saleType === 'retail' ? single.retailPrice : single.wholesalePrice)}</b>
+      </button>
+    }
     const byColor = new Map<string, Variant[]>()
     for (const v of vs) byColor.set(v.color, [...(byColor.get(v.color) ?? []), v])
     const inStock = vs.filter((v) => v.stockQty > 0)
@@ -493,15 +548,15 @@ export function NewSaleModal({
       </div>
       <div className={embedded ? 'sale-workspace' : ''} data-stage={stage}>
       <section className="sale-finder" hidden={stage !== 'selection'}>
-      <h2 className="mb-4 text-xl font-bold">انتخاب جنس</h2>
       {saleTypeToggle()}
 
       <Field label="جستجوی جنس">
         <div className="relative"><span className="pointer-events-none absolute right-3 top-3 text-slate-400"><Icon name="search" /></span><input
           className={`${inputCls} pr-10`}
+          ref={searchInput}
           autoFocus={!embedded}
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setPhotoPick(null); setSearch(e.target.value) }}
           placeholder="نام، سایز، رنگ یا کود..."
         /></div>
       </Field>
@@ -515,7 +570,10 @@ export function NewSaleModal({
       {products === undefined && <Skeleton rows={4} label="در حال بارگذاری اجناس…" />}
       {products?.length === 0 && <p className="py-8 text-center text-slate-500">هنوز جنسی در گدام نیست. نخست جنس اضافه کنید.</p>}
       {search.trim() && products && matches.length === 0 && <p className="py-8 text-center text-slate-500">جنسی با این جستجو پیدا نشد.</p>}
-      {quickProducts.length > 0 && !search.trim() && (
+      {quickProducts.length > 0 && !search.trim() && photoPick === null && (!compactShelf || showList !== null) &&
+        <button className="sale-secondary-action mb-2 w-full" type="button" aria-expanded={listOpen}
+          onClick={() => setShowList(!listOpen)}>{listOpen ? 'بستن لست' : 'دیدن لست اجناس'}</button>}
+      {quickProducts.length > 0 && !search.trim() && photoPick === null && listOpen && (
         <div className="sale-model-list mb-3" aria-label="اجناس موجود">
           {quickProducts.map(modelCard)}
         </div>
@@ -570,8 +628,17 @@ export function NewSaleModal({
         })}
       {matches.length > 0 && (
         <div className="mb-3 overflow-hidden rounded-xl border border-slate-200">
-          {matches.map((v) => {
+          {[...grouped.values()].map((choices) => {
+            const v = choices[0]
             const p = productMap.get(v.productId)!
+            if (choices.length > 1) {
+              const left = choices.reduce((sum, item) => sum + remainingQty(item), 0)
+              return <button key={`model-${p.id}`} type="button" className="sale-search-choice sale-simple-row" disabled={!left}
+                onClick={() => { setPickerMode('single'); setPickerFor(p.id!) }}>
+                <span><b>{p.name}</b><small>{fmtNum(left)} جوره</small></span>
+                <b>{left ? 'انتخاب سایز و رنگ' : 'ختم شده'}</b>
+              </button>
+            }
             return (
               <div key={v.id} className="sale-search-row flex flex-wrap items-stretch border-b border-slate-100 bg-white last:border-0">
                 <button
@@ -580,7 +647,7 @@ export function NewSaleModal({
                   className="sale-search-choice flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 px-3 py-3 text-right disabled:opacity-40"
                 >
                   <span>
-                    {p.name} — {v.size} {v.color}
+                    {p.name}{(v.size || v.color) && ' — ' + [v.size, v.color].filter(Boolean).join(' ')}
                   </span>
                   <span className="text-sm text-slate-500">
                     <StockSelectionSummary stock={v.stockQty} selected={selectedQty(v.id!)} />
@@ -606,12 +673,16 @@ export function NewSaleModal({
 
       </section>
       <section className="sale-checkout">
-      <div ref={cartRef} hidden={stage !== 'selection'}>
+      <div ref={cartRef} tabIndex={-1} hidden={stage !== 'selection'}>
       <div className="mb-4 flex items-center justify-between"><h2 className="text-xl font-bold">سبد فروش</h2><span className="rounded-full bg-teal-50 px-3 py-1 text-sm font-bold text-teal-700">{fmtNum(lines.reduce((sum, line) => sum + line.qty, 0))} جوړه</span></div>
+      {lines.length > 0 && <button type="button" className="sale-secondary-action sale-add-another mb-2 w-full" onClick={() => {
+        searchInput.current?.focus({ preventScroll: true })
+        searchInput.current?.scrollIntoView({ block: 'start' })
+      }}>＋ افزودن جنس دیگر</button>}
       {!lines.length && <div className="sale-empty-cart rounded-xl border border-dashed border-slate-300 p-8 text-center"><Icon name="sale" className="mx-auto mb-3 text-slate-400" /><p className="font-bold text-slate-600">سبد هنوز خالی است</p><p className="mt-2 text-sm text-slate-500">یک جنس انتخاب کنید تا فروش را شروع کنیم.</p></div>}
       {saleType === 'wholesale' && variants && <BulkSalePrice lines={lines} variants={variants} setLines={setLines} disabled={pending} />}
       {lines.map((l, i) => (
-        <div key={l.variantId} data-flip-key={l.variantId} className="sale-cart-line">
+        <div key={l.variantId} data-flip-key={l.variantId} tabIndex={-1} className="sale-cart-line">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold">
               {l.productName} {l.size} {l.color}
@@ -622,6 +693,7 @@ export function NewSaleModal({
               aria-label={`قیمت ${l.productName} ${l.size}`}
               aria-invalid={lineLoss(l) > 0}
               value={l.unitPrice}
+              onFocus={e => e.currentTarget.select()}
               onChange={(e) => setLinePrice(i, e.target.value)}
             />
             <span className="mr-1 text-xs text-slate-500">قیمت فی جوړه</span>
@@ -635,6 +707,7 @@ export function NewSaleModal({
               className="quantity-value"
               inputMode="numeric"
               value={l.qty}
+              onFocus={e => e.currentTarget.select()}
               aria-label={`تعداد ${l.productName} ${l.size}`}
               onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, qty: Math.max(1, parseNum(e.target.value) || 1) } : x)))}
             />
@@ -652,7 +725,7 @@ export function NewSaleModal({
 
       <div hidden={stage !== 'payment'}>
       <div className="sale-payment-summary"><div><span>{fmtNum(lines.reduce((sum, line) => sum + line.qty, 0))} جوړه · {saleType === 'retail' ? 'پرچون' : 'عمده'}</span><p className="mt-1 font-bold text-slate-800">{expenseMode ? `مصرف دکان${expensePerson.trim() ? ` · ${expensePerson.trim()}` : ''}` : selectedCustomer?.name ?? (remainder > 0 ? 'مشتری را انتخاب کنید' : 'مشتری نقدی')}</p></div><div><span className="block text-xs">{expenseMode ? 'ارزش کفش' : 'قابل پرداخت'}</span><strong>{fmtMoney(total)}</strong></div></div>
-      {/* قیمت هر جوړه همین‌جا هم عوض می‌شود — در تیلفون سبد زیر همهٔ جنس‌ها است و از نوار «نقد/قرض» مستقیم به اینجا می‌آییم */}
+      {/* قیمت هر جوره در هنگام پرداخت هم قابل تغییر است */}
       {saleTypeToggle()}
       <div className="sale-payment-lines mb-3">
         {lines.map((l, i) => (
@@ -769,13 +842,7 @@ export function NewSaleModal({
           </button>
         )}
         <div role="group" aria-label="روش پرداخت" className="segmented my-4">
-          {(['cash', 'credit', 'mixed'] as PaymentMode[]).map((mode) => <button key={mode} type="button" aria-pressed={!expenseMode && paymentMode === mode} onClick={() => {
-            setExpenseMode(false)
-            const fields = paymentFieldsFor(mode)
-            setPaidTouched(fields.paidTouched)
-            setPaidStr(fields.paidStr)
-            if (mode !== 'cash') setShowCust(true)
-          }}>{mode === 'cash' ? 'نقد' : mode === 'credit' ? 'قرض' : 'نقد و قرض'}</button>)}
+          {(['cash', 'credit', 'mixed'] as PaymentMode[]).map((mode) => <button key={mode} type="button" aria-pressed={!expenseMode && paymentMode === mode} onClick={() => choosePayment(mode)}>{mode === 'cash' ? 'نقد' : mode === 'credit' ? 'قرض' : 'نقد و قرض'}</button>)}
           <button type="button" aria-pressed={expenseMode} onClick={() => { setExpenseMode(true); setKeypadOpen(false) }}>مصرف دکان</button>
         </div>
         {expenseMode ? (
@@ -887,13 +954,16 @@ export function NewSaleModal({
             </button>
             <button
               type="button"
-              onClick={() => { setPaidTouched(true); setPaidStr('0'); setShowCust(true); changeStage('payment') }}
+              onClick={() => { choosePayment('credit'); changeStage('payment') }}
               disabled={!lines.length || pending || stockInvalid}
               className="sale-credit-button"
             >
               قرض
             </button>
+            <button type="button" className="sale-credit-button" disabled={!lines.length || pending || stockInvalid}
+              onClick={() => { choosePayment('mixed'); changeStage('payment') }}>نقد و قرض</button>
             <div className="sale-quick-secondary">
+              <button type="button" onClick={() => showCart()} disabled={!lines.length}>دیدن سبد</button>
               <button type="button" onClick={hold} disabled={!lines.length || pending}>معطل</button>
               <button type="button" onClick={() => changeStage('payment')} disabled={!lines.length || pending || stockInvalid}>ادامه به پرداخت</button>
             </div>
@@ -929,6 +999,13 @@ export function NewSaleModal({
             .filter((v) => v.productId === pickerFor)
             .sort((a, b) => a.color.localeCompare(b.color) || parseNum(a.size) - parseNum(b.size))
           if (!p) return null
+          if (pickerMode === 'single') {
+            const choices = grouped.get(pickerFor) ?? []
+            return <Modal title="انتخاب سایز و رنگ" onClose={() => setPickerFor(null)}>
+              {choices.length ? modelCard({ p, vs: choices, sold: 0, stock: choices.reduce((n, v) => n + remainingQty(v), 0) })
+                : <p>این جنس دیگر موجود نیست.</p>}
+            </Modal>
+          }
           if (pickerMode === 'choice' && p.carton?.items.length) {
             const pairs = p.carton.items.reduce((s, it) => s + it.qty, 0)
             const avail = cartonsInStock(p)
@@ -1050,7 +1127,7 @@ export function NewSaleModal({
                         }
                         return out
                       })
-                      setPickerFor(null)
+                      finishSelection()
                     }}
                   >
                     ✓ افزودن نیم کارتن به فاکتور

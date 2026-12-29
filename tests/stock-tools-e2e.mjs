@@ -112,6 +112,7 @@ try {
   await closeDialog(page)
 
   await page.getByRole('button', { name: 'افزودن بوت جدید' }).click()
+  await page.getByRole('button', {name:'ثبت با سایز و رنگ یا کارتن'}).click()
   await page.getByRole('heading', { name: 'جنس کارتنی جدید' }).waitFor()
   await page.getByRole('region', { name: 'مراحل ثبت کارتن' }).waitFor()
   await closeDialog(page)

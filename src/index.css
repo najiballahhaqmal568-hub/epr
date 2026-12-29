@@ -318,7 +318,6 @@ button { transition: background-color 120ms ease, border-color 120ms ease, box-s
   .app-nav { height: calc(72px + env(safe-area-inset-bottom)); }
   .sale-embedded .sale-commit-bar { position: fixed; inset-inline: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); border: 1px solid var(--border-subtle); border-radius: var(--radius-control); padding: 10px 12px; z-index: 39; }
   .sale-embedded .sale-commit-bar[data-empty="true"] { display: none; }
-  .sale-embedded .sale-checkout { padding-bottom: 270px; }
   .sale-product-grid { max-height: 42dvh; overflow-y: auto; padding: 2px; }
   .sale-product-placeholder, .sale-product-card img { height: 80px; }
 }
@@ -596,13 +595,13 @@ input[type='number'] {
 .sale-size-tile .size-tile-size { font-size: 1.25rem; }
 .sale-size-tile[data-low="true"] .size-tile-stock { color: var(--warning-text); }
 .sale-size-tile[data-in-cart="true"] { border: 2px solid var(--action); background: var(--action-tint); }
-.sale-quick-actions { display: grid; grid-template-columns: minmax(0, 1fr) 5rem; gap: 8px; width: 100%; flex-basis: 100%; }
+.sale-quick-actions { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 5px; width: 100%; flex-basis: 100%; }
 .sale-cash-button { min-height: 3.5rem; border: 0; border-radius: var(--radius-control); background: #0E7A55; color: #fff; font-size: 1.25rem; font-weight: 800; }
 .sale-credit-button { min-height: 3.5rem; border: 2px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--surface); color: var(--text-primary); font-size: 1.0625rem; font-weight: 800; }
 .sale-quick-actions button:disabled { opacity: 0.4; }
-.sale-quick-secondary { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; }
-.sale-quick-secondary button { min-height: 2.5rem; padding: 0 0.5rem; background: transparent; border: 0; font-size: 0.875rem; font-weight: 700; color: var(--text-secondary); }
-.sale-quick-secondary button:first-child { color: var(--warning-text); }
+.sale-quick-secondary { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 2px; flex-wrap: wrap; }
+.sale-quick-secondary button { min-height: 2.5rem; padding: 0 .25rem; background: transparent; border: 0; font-size: 0.875rem; font-weight: 700; color: var(--text-secondary); }
+.sale-quick-secondary button:nth-child(2) { color: var(--warning-text); }
 
 /* Reports: «مفاد کردم؟ از کجا آمد؟» — bars move (transform only), numbers only appear, never count. */
 .report-story { display: grid; gap: 12px; margin-bottom: 16px; }
@@ -689,4 +688,25 @@ input[type='number'] {
 @keyframes report-bump { 0% { transform: scale(0.7); } 70% { transform: scale(1.05); } 100% { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   .report-story, .report-story * { animation: none !important; }
+}
+
+/* Compact checkout dock, with room for the cart above the phone navigation. */
+.sale-simple-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 12px; border-bottom: 1px solid var(--border-subtle); text-align: start; overflow-wrap: anywhere; }
+.sale-simple-row small { display: block; color: var(--text-secondary); }
+.sale-simple-row > b { color: var(--action); font-size: .875rem; }
+.sale-simple-row:disabled { opacity: .55; }
+.sale-quick-actions > button { min-height: 46px; font-size: 1rem; }
+.sale-finder input, .sale-checkout [tabindex="-1"] { scroll-margin-top: 12px; }
+.sale-checkout [tabindex="-1"]:focus { outline: none; }
+.sale-commit-bar[data-stage="selection"] > div:first-of-type { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+@media (max-width: 899px) {
+  .sale-embedded .sale-commit-bar[data-stage="selection"] { padding: 6px 10px; gap: 4px; box-shadow: 0 -4px 18px rgb(var(--shadow-color) / 10%); }
+  .sale-workspace[data-stage="selection"] { gap: 8px; }
+  .sale-workspace[data-stage="selection"] .sale-checkout { padding: 10px; }
+  .sale-embedded .sale-workspace[data-stage="selection"] .sale-checkout { padding-bottom: 210px; }
+  .sale-add-another { position: sticky; top: 4px; z-index: 2; }
+  .sale-checkout .sale-cart-line[tabindex="-1"] { scroll-margin-top: 64px; }
+  .sale-cart-line { padding: 9px; gap: 8px; }
+  .sale-cart-line .sale-quantity-actions { width: 100%; }
+  .sale-remove-line { margin-inline-start: auto; }
 }

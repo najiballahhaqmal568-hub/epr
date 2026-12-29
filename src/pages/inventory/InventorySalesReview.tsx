@@ -15,7 +15,7 @@ const action = 'min-h-11 w-full rounded-xl bg-[var(--action-tint)] px-2 text-sm 
 const pairs = (n: number) => fmtNum(n) + ' جوره'
 const stockValue = ({ pairs, unpriced, value }: InventorySales['totals']) =>
   pairs > 0 && unpriced === pairs ? 'قیمت نامعلوم' : fmtMoney(value)
-const describe = (row: StockLine) => 'سایز ' + faDigits(row.variant.size) + ' · ' + row.variant.color
+const describe = (row: StockLine) => [row.variant.size && 'سایز ' + faDigits(row.variant.size), row.variant.color].filter(Boolean).join(' · ') || 'تمام مودل'
 const searchable = (row: StockLine) => [row.name, row.variant.sku, row.variant.size, row.variant.color].join(' ')
 
 function List<T>({ rows, keywords, render }: {
@@ -53,7 +53,7 @@ function SlowStock({ report }: { report: InventorySales }) {
       </div>
       {totals.unpriced > 0 && <p className="mt-1">قیمت {pairs(totals.unpriced)} معلوم نیست و در مبلغ نیامده است.</p>}
     </div>
-    <p className={muted}>برای هر سایز و رنگ، روزها از آخرین فروش یا آخرین ورود به گدام، هرکدام که تازه‌تر باشد، شمرده می‌شود.</p>
+    <p className={muted}>برای هر جنس، روزها از آخرین فروش یا آخرین ورود به گدام، هرکدام که تازه‌تر باشد، شمرده می‌شود.</p>
     {groups.map(group => {
       const title = group.min === 90 ? '۹۰ روز و بیشتر' : fmtNum(group.min) + ' تا ' + fmtNum(group.min + 29) + ' روز'
       const label = <div className="min-w-0 flex-1">
@@ -101,7 +101,7 @@ function Popular({ report }: { report: InventorySales }) {
           </div>)}
         </details>} /> :
         (view === 'سایز' ? report.sizes : report.colors).map(item => <div key={item.label} className={line}>
-          <div className={between}><span>{view} {view === 'سایز' ? faDigits(item.label) : item.label}</span><b>{pairs(item.qty)}</b></div>
+          <div className={between}><span>{item.label ? view + ' ' + (view === 'سایز' ? faDigits(item.label) : item.label) : 'بدون ' + view}</span><b>{pairs(item.qty)}</b></div>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--surface-grouped)]">
             <div className="h-full rounded-full bg-[var(--action-fill)]" style={{width: 100 * item.qty / report.sold + '%'}} />
           </div>
@@ -114,7 +114,7 @@ function Buy({ report }: { report: InventorySales }) {
   return <>
     <div className={panel}>
       <p className={between}><b>پیشنهاد برای ۳۰ روز آینده</b><b className="text-lg">{pairs(report.buy.reduce((n, r) => n + r.need, 0))}</b></p>
-      <p className="mt-1">اگر فروش مثل ۳۰ روز گذشته باشد، از فروش هر سایز و رنگ، موجودی و جنس در راه کم می‌شود.</p>
+      <p className="mt-1">اگر فروش مثل ۳۰ روز گذشته باشد، از فروش هر جنس، موجودی و جنس در راه کم می‌شود.</p>
     </div>
     <p className={muted}>این پیشنهاد به جوره است. حد خرید مجدد کارتنی جدا است و هیچ سفارشی خودکار ثبت نمی‌شود.</p>
     {report.negative > 0 && <p className="mt-2">موجودی منفی در پیشنهاد نیامده است. اول گدام را بشمارید.</p>}
@@ -137,7 +137,7 @@ function Review({ report }: { report: InventorySales }) {
     </div>
     {mode === 'کم‌فروش' ? <SlowStock report={report} /> : mode === 'پرفروش' ? <Popular report={report} /> : <Buy report={report} />}
     {report.uncertain > 0 && <p className="my-3 rounded-xl bg-amber-50 p-3 text-amber-900">
-      برای {fmtNum(report.uncertain)} سایز و رنگ، برگشتی بدون فاکتور اصلی وجود دارد. این برگشتی‌ها از فروش کم نشده و برای آن اجناس پیشنهاد خرید داده نشده است.
+      برای {fmtNum(report.uncertain)} جنس، برگشتی بدون فاکتور اصلی وجود دارد. این برگشتی‌ها از فروش کم نشده و برای آن اجناس پیشنهاد خرید داده نشده است.
     </p>}
     <p className={muted + ' mt-3'}>فقط فروش پرچون و عمده از گدام حساب می‌شود. برگشتی از فروش اصلی کم می‌شود. معاملهٔ مستقیم و کفش بابت تصفیه در فروش این راپور نمی‌آید.</p>
   </div>

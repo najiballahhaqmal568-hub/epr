@@ -858,7 +858,8 @@ db.on('populate', async (tx) => {
 })
 
 export function makeSku(id: number, size: string): string {
-  return `B${String(id).padStart(4, '0')}-${size.replace(/\s/g, '')}`
+  const code = 'B' + String(id).padStart(4, '0')
+  return size ? code + '-' + size.replace(/\s/g, '') : code
 }
 
 /**

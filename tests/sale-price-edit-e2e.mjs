@@ -1,4 +1,4 @@
-// On a phone the cart sits below every product card, so the price must also be changeable on the payment
+// On a phone the price must also be changeable on the payment
 // screen: a 200 shoe sold for 170 records 170 in the till, and the loss warning follows the new price.
 // Actual App, disposable IndexedDB, synthetic data; external requests blocked by localApp.
 import assert from 'node:assert/strict'
@@ -24,6 +24,7 @@ try {
     }
   })
   await page.getByRole('navigation').getByRole('button', { name: 'فروش', exact: true }).click()
+  await page.getByRole('button', { name: 'دیدن لست اجناس' }).click()
   await page.getByRole('button', { name: /سودا 40 سیاه/ }).click()
   await page.getByRole('button', { name: 'ادامه به پرداخت', exact: true }).click()
 
@@ -65,6 +66,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.result()), { sales: [[170, 170, 170, 'retail']], cash: 170 })
 
   // a wholesale sale decided on the payment screen is recorded as wholesale, at the wholesale price
+  await page.getByRole('button', { name: 'دیدن لست اجناس' }).click()
   await page.getByRole('button', { name: /سودا 40 سیاه/ }).click()
   await page.getByRole('button', { name: 'ادامه به پرداخت', exact: true }).click()
   await page.getByRole('button', { name: 'عمده', exact: true }).click()
