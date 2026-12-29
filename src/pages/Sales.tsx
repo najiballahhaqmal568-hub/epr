@@ -240,9 +240,14 @@ export default function Sales({ isStaff, openNew = false, pending = false, onPen
                 {s.directTrade && <span className="sale-history-meta">حساب در جزئیات معامله</span>}
               </div>
             </div>
-            <p className="sale-history-goods">
-              {commercialSaleLines(s).map((l) => `${l.productName} ${l.size} ${l.color} ×${fmtNum(l.qty)}`.replace(/\s+/g, ' ')).join('، ')}
-            </p>
+            <div className="sale-history-goods">
+              {commercialSaleLines(s).map((line, index) => (
+                <div key={index} className="flex flex-wrap items-baseline justify-between gap-x-2">
+                  <span>{line.productName} {line.size} {line.color} · {fmtNum(line.qty)} × {fmtMoney(line.unitPrice)}</span>
+                  <strong>{fmtMoney(line.qty * line.unitPrice)}</strong>
+                </div>
+              ))}
+            </div>
             <div className="sale-history-row-footer">{(s.discount ?? 0) > 0 && <span>تخفیف: {fmtMoney(s.discount!)}</span>}<span>جزئیات و رسید <span aria-hidden="true">←</span></span></div>
             </button>
         )
@@ -269,7 +274,7 @@ export default function Sales({ isStaff, openNew = false, pending = false, onPen
         <div className="doc-paper">
         <div className="doc-paper-brand"><b>اتل</b><span>فروشگاه اتل · سند فروش {fmtNum(detail.id ?? 0)}</span></div>
         <div className="sale-document-heading"><strong>{detail.customerName || 'مشتری نقدی'}</strong><p>{fmtDate(detail.date)} · {detail.saleType === 'retail' ? 'پرچون' : 'عمده'}</p></div>
-        <section aria-label="اجناس فروش" className="sale-detail-goods">{detail.lines.map((line, index) => <div key={index}><span>{line.productName} {line.size} {line.color}<small>{fmtNum(line.qty)} × {fmtMoney(line.unitPrice)}</small></span><strong>{fmtMoney(line.qty * line.unitPrice)}</strong></div>)}</section>
+        <section aria-label="اجناس فروش" className="sale-detail-goods">{commercialSaleLines(detail).map((line, index) => <div key={index}><span>{line.productName} {line.size} {line.color}<small>{fmtNum(line.qty)} × {fmtMoney(line.unitPrice)}</small></span><strong>{fmtMoney(line.qty * line.unitPrice)}</strong></div>)}</section>
         <div className="sale-document-totals"><p><span>مجموع اجناس</span><strong>{fmtMoney(detail.total + (detail.discount ?? 0))}</strong></p>{(detail.discount ?? 0) > 0 && <p><span>تخفیف</span><span>{fmtMoney(detail.discount!)}</span></p>}<p className="sale-document-net"><span>قابل پرداخت</span><strong>{fmtMoney(detail.total)}</strong></p><p><span>دریافتی</span><span>{fmtMoney(saleCashPaid(detail))}</span></p>{saleSettledByAccount(detail) > 0 && <p><span>تسویه با حساب (کفش)</span><span>{fmtMoney(saleSettledByAccount(detail))}</span></p>}{saleCustomerCredit(detail) > 0 && <p className="sale-status-debt"><span>قرض</span><strong>{fmtMoney(saleCustomerCredit(detail))}</strong></p>}{detail.bookPage && <p><span>صفحهٔ دفتر</span><span>{detail.bookPage}</span></p>}</div>
         </div>
         <div className="sale-document-actions"><button className="primary-button" onClick={() => { setReceiptFor(detail); setDetail(null) }}>رسید</button><button className="sale-secondary-action" onClick={() => { setInvoiceFor(detail); setDetail(null) }}>فاکتور</button></div>

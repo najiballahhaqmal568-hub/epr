@@ -124,7 +124,7 @@ ${rem}
             <th scope="col">اسم جنس</th>
             <th scope="col">جوړه</th>
             <th scope="col">فی جوړه</th>
-            <th scope="col">جمع</th>
+            <th scope="col">مجموع</th>
           </tr>
         </thead>
         <tbody>
@@ -134,7 +134,7 @@ ${rem}
               <td data-label="اسم جنس">{r.name}</td>
               <td data-label="جوړه">{fmtNum(r.qty)}</td>
               <td data-label="فی جوړه">{fmtMoney(r.price)}</td>
-              <td data-label="جمع"><strong>{fmtMoney(r.total)}</strong></td>
+              <td data-label="مجموع"><strong>{fmtMoney(r.total)}</strong></td>
             </tr>
           ))}
         </tbody>

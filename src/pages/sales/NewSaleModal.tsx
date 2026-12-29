@@ -1,3 +1,4 @@
+import SaleLineTotal from './SaleLineTotal'
 import CreditReview from '../customers/CreditReview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -308,6 +309,7 @@ export function NewSaleModal({
     if (lines.length && startedAt.current === null) { startedAt.current = Date.now(); taps.current = 1 }
     if (!lines.length) startedAt.current = null
   }, [lines.length])
+  const pairCount = lines.reduce((sum, line) => sum + line.qty, 0)
   const subtotal = saleSubtotal(lines)
   const { discount, total, paid, remainder, mode: paymentMode } = readPayment({ subtotal, discountStr, paidStr, paidTouched })
 
@@ -410,7 +412,7 @@ export function NewSaleModal({
     // never present the sale as failed or offer a retry that duplicates it.
     completedRef.current = true
     saleCheck()
-    if (startedAt.current !== null) void recordSaleTiming({ at: Date.now(), ms: Date.now() - startedAt.current, taps: taps.current, pairs: lines.reduce((n, l) => n + l.qty, 0) })
+    if (startedAt.current !== null) void recordSaleTiming({ at: Date.now(), ms: Date.now() - startedAt.current, taps: taps.current, pairs: pairCount })
     const warnings: string[] = []
     try {
       clearWorkingSale()
@@ -674,7 +676,7 @@ export function NewSaleModal({
       </section>
       <section className="sale-checkout">
       <div ref={cartRef} tabIndex={-1} hidden={stage !== 'selection'}>
-      <div className="mb-4 flex items-center justify-between"><h2 className="text-xl font-bold">سبد فروش</h2><span className="rounded-full bg-teal-50 px-3 py-1 text-sm font-bold text-teal-700">{fmtNum(lines.reduce((sum, line) => sum + line.qty, 0))} جوړه</span></div>
+      <div className="mb-4 flex items-center justify-between"><h2 className="text-xl font-bold">سبد فروش</h2><span className="rounded-full bg-teal-50 px-3 py-1 text-sm font-bold text-teal-700">{fmtNum(pairCount)} جوړه</span></div>
       {lines.length > 0 && <button type="button" className="sale-secondary-action sale-add-another mb-2 w-full" onClick={() => {
         searchInput.current?.focus({ preventScroll: true })
         searchInput.current?.scrollIntoView({ block: 'start' })
@@ -718,13 +720,14 @@ export function NewSaleModal({
               <Icon name="trash" />
             </button>
           </div>
+          <SaleLineTotal qty={l.qty} unitPrice={l.unitPrice} />
           <div className="w-full"><StockSelectionSummary stock={variants ? variants.find(v => v.id === l.variantId)?.stockQty ?? 0 : undefined} selected={selectedQty(l.variantId)} /></div>
         </div>
       ))}
       </div>
 
       <div hidden={stage !== 'payment'}>
-      <div className="sale-payment-summary"><div><span>{fmtNum(lines.reduce((sum, line) => sum + line.qty, 0))} جوړه · {saleType === 'retail' ? 'پرچون' : 'عمده'}</span><p className="mt-1 font-bold text-slate-800">{expenseMode ? `مصرف دکان${expensePerson.trim() ? ` · ${expensePerson.trim()}` : ''}` : selectedCustomer?.name ?? (remainder > 0 ? 'مشتری را انتخاب کنید' : 'مشتری نقدی')}</p></div><div><span className="block text-xs">{expenseMode ? 'ارزش کفش' : 'قابل پرداخت'}</span><strong>{fmtMoney(total)}</strong></div></div>
+      <div className="sale-payment-summary"><div><span>{fmtNum(pairCount)} جوړه · {saleType === 'retail' ? 'پرچون' : 'عمده'}</span><p className="mt-1 font-bold text-slate-800">{expenseMode ? `مصرف دکان${expensePerson.trim() ? ` · ${expensePerson.trim()}` : ''}` : selectedCustomer?.name ?? (remainder > 0 ? 'مشتری را انتخاب کنید' : 'مشتری نقدی')}</p></div><div><span className="block text-xs">{expenseMode ? 'ارزش کفش' : 'قابل پرداخت'}</span><strong>{fmtMoney(total)}</strong></div></div>
       {/* قیمت هر جوره در هنگام پرداخت هم قابل تغییر است */}
       {saleTypeToggle()}
       <div className="sale-payment-lines mb-3">
@@ -745,6 +748,7 @@ export function NewSaleModal({
                 />
               </label>
             </div>
+            <SaleLineTotal qty={l.qty} unitPrice={l.unitPrice} />
             {lossWarning(l)}
           </div>
         ))}
@@ -937,7 +941,10 @@ export function NewSaleModal({
           {pending ? 'در حال بررسی موجودی دکان…' : 'آخرین جوره در سبد است. برای ثبت، انترنت لازم است. آفلاین هستید؟ «معطل» را بزنید.'}
         </p>}
         <div className="flex-1">
-          <p className="text-xs text-slate-500">{shipping ? 'مبلغ کفش (کرایه جدا)' : `${fmtNum(lines.reduce((n, l) => n + l.qty, 0))} جوړه · قابل پرداخت`}</p>
+          <div className="text-xs leading-5 text-slate-600">
+            {discount > 0 && <p>تخفیف {fmtMoney(discount)}</p>}
+            <p>{fmtNum(pairCount)} جوره · {shipping ? 'مبلغ کفش (کرایه جدا)' : expenseMode && stage === 'payment' ? 'ارزش کفش' : 'قابل پرداخت'}</p>
+          </div>
           <p className="text-2xl font-bold text-teal-700"><RollingNumber value={total} /></p>
           {remainder > 0 && !expenseMode && <p className="text-xs font-bold text-red-600">قرض: {fmtMoney(remainder)}</p>}
           {expenseMode && stage === 'payment' && <p className="text-xs font-bold text-amber-700">مصرف دکان · بی پول صندوق</p>}

@@ -1,3 +1,4 @@
+import SaleLineTotal from '../SaleLineTotal'
 import CreditReview from '../../customers/CreditReview'
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -65,6 +66,7 @@ export default function DirectTradeForm({ onClose, onSaved, onPendingChange }: {
             <input className={inputCls} inputMode={['qty', 'unitCost', 'unitPrice'].includes(key) ? 'numeric' : 'text'} value={line[key]} onChange={e => { setConfirmed(false); setLossConfirmed(false); setLines(lines.map((item, n) => n === index ? { ...item, [key]: e.target.value } : item)) }} />
           </Field>)}
         </div>
+        <SaleLineTotal qty={snapshots[index].qty} unitPrice={snapshots[index].unitPrice} />
         {lines.length > 1 && <button className="p-2 text-sm text-red-700" onClick={() => { setConfirmed(false); setLines(lines.filter((_, n) => n !== index)) }}>حذف این جنس</button>}
       </section>)}
       <button className="w-full rounded-xl bg-slate-100 p-3 font-bold" onClick={() => { setConfirmed(false); setLines([...lines, blankLine()]) }}>افزودن جنس دیگر</button>

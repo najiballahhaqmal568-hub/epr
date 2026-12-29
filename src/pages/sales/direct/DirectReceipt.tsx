@@ -8,7 +8,7 @@ export default function DirectReceipt({ state, onClose }: { state: DirectTradeSt
   const [error, setError] = useState('')
   const model = directReceiptModel(state)
   const text = [`فروشگاه اتل — رسید فروش مستقیم`, model.customerName, fmtDate(model.date),
-    ...model.lines.map(l => `${l.productName} ${l.size} ${l.color} — ${fmtNum(l.qty)} × ${fmtMoney(l.unitPrice)}`),
+    ...model.lines.map(l => `${l.productName} ${l.size} ${l.color} — ${fmtNum(l.qty)} × ${fmtMoney(l.unitPrice)} = ${fmtMoney(l.qty * l.unitPrice)}`),
     `مجموع: ${fmtMoney(model.total)}`, `تسویه‌شده (نقد و مستقیم): ${fmtMoney(model.settled)}`, `باقی: ${fmtMoney(model.remaining)}`].join('\n')
   async function share() {
     try {

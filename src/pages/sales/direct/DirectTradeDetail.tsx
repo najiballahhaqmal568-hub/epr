@@ -1,3 +1,4 @@
+import SaleLineTotal from '../SaleLineTotal'
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db, type Payment } from '../../../db'
@@ -75,7 +76,7 @@ export default function DirectTradeDetail({ tradeUuid, onClose, isStaff = false 
         <p className="mt-1 text-xs">قرض و مفاد این معامله از حساب‌ها برداشته شد. پول‌هایی که واقعاً پرداخت شده بود در حساب مشتری و فروشنده مانده است.</p>
       </div>}
       {!ready && !cancelled && <div role="alert" className="mb-3 rounded-xl bg-amber-50 p-3 text-sm"><p>این معامله کامل و بدون تعارض نیست؛ پرداخت و رسید بسته است.</p>{state.issues.map((issue, i) => <p key={i}>{issue}</p>)}<button className="mt-2 p-2 font-bold" onClick={() => void syncNow(true).catch(e => setError(e instanceof Error ? e.message : String(e)))}>کوشش دوبارهٔ همگام‌سازی</button></div>}
-      {state.sale?.directLines?.map(line => <div key={line.lineUuid} className="border-b border-slate-100 py-2 text-sm"><strong>{line.productName} {line.size} {line.color}</strong><p>{fmtNum(line.qty)} × {fmtMoney(line.unitPrice)}</p></div>)}
+      {state.sale?.directLines?.map(line => <div key={line.lineUuid} className="border-b border-slate-100 py-2 text-sm"><strong>{line.productName} {line.size} {line.color}</strong><p>{fmtNum(line.qty)} × {fmtMoney(line.unitPrice)}</p><SaleLineTotal qty={line.qty} unitPrice={line.unitPrice} /></div>)}
       <div className="my-3 rounded-xl bg-slate-50 p-3 text-sm"><p>مجموع فروش: {fmtMoney(state.totals.sale)}</p>{!result?.staff && <><p>مجموع خرید: {fmtMoney(state.totals.cost)}</p><p>مفاد: {cancelled ? `${fmtMoney(0)} (لغو شده)` : fmtMoney(state.totals.profit)}</p></>}</div>
       {!cancelled && <><h3 className="font-bold">باقی‌ماندهٔ این معامله</h3><p className="text-sm">مشتری: {fmtMoney(state.balances.customerRemaining)}</p>{!result?.staff && <p className="mb-3 text-sm">فروشنده: {fmtMoney(state.balances.supplierRemaining)}</p>}</>}
       <h3 className="font-bold">حساب کلی، همراه قرض‌های قبلی</h3><p className="text-sm">مشتری: {fmtMoney(result?.customer?.balance ?? 0)}</p>{!result?.staff && <p className="mb-3 text-sm">فروشنده: {fmtMoney(result?.supplier?.balance ?? 0)}</p>}

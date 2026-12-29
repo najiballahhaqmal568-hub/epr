@@ -154,6 +154,7 @@ try {
     }
   })
   await documents.getByRole('button', { name: /اشتراک/ }).click()
+  assert.equal(await documents.locator('.sale-invoice-table tbody strong').innerText(), '۱٬۰۰۰ ؋')
   const shared = await documents.evaluate(() => window.shared.text)
   assert.match(shared, /قابل پرداخت: ۹۰۰/, 'stored total is already after the 100 discount')
   assert.match(shared, /مجموع اجناس: ۱٬۰۰۰/)
@@ -216,11 +217,13 @@ try {
     accessFlags.readOnly = true
     window.documentRoot.render(React.createElement(Sales, { isStaff: true }))
   })
+  assert.equal(await documents.locator('.sale-history-goods strong').innerText(), '۱٬۰۰۰ ؋')
   await documents.locator('.sale-history-row').click()
   const viewerDetail = documents.getByRole('dialog')
   assert.equal(await viewerDetail.getByRole('button', { name: /حذف فروش|مرجوعی|تبادله/ }).count(), 0)
   assert.equal(await viewerDetail.getByRole('button', { name: 'رسید', exact: true }).count(), 1)
   assert.equal(await viewerDetail.getByRole('button', { name: 'فاکتور', exact: true }).count(), 1)
+  assert.equal(await viewerDetail.locator('.sale-detail-goods strong').innerText(), '۱٬۰۰۰ ؋')
   const viewerTotals = await viewerDetail.locator('.sale-document-totals').innerText()
   assert.match(viewerTotals, /مجموع اجناس\s+۱٬۰۰۰/)
   assert.match(viewerTotals, /تخفیف\s+۱۰۰/)

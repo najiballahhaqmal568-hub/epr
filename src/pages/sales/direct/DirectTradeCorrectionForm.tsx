@@ -1,3 +1,4 @@
+import SaleLineTotal from '../SaleLineTotal'
 import { useRef, useState } from 'react'
 import { db } from '../../../db'
 import { Field, inputCls, Modal, PrimaryBtn } from '../../../components/ui'
@@ -63,6 +64,7 @@ export default function DirectTradeCorrectionForm({ state, onClose, onSaved }: {
           <Field label="قیمت خرید فی جوره"><input aria-label={`قیمت خرید ${index + 1}`} className={inputCls} inputMode="numeric" value={line.unitCost} onChange={e => setLine(index, 'unitCost', e.target.value)} /></Field>
           <Field label="قیمت فروش فی جوره"><input aria-label={`قیمت فروش ${index + 1}`} className={inputCls} inputMode="numeric" value={line.unitPrice} onChange={e => setLine(index, 'unitPrice', e.target.value)} /></Field>
         </div>
+        <SaleLineTotal qty={numberInput(line.qty)} unitPrice={numberInput(line.unitPrice)} />
       </section>)}
       <Field label="دلیل اصلاح *"><input aria-label="دلیل اصلاح معامله" className={inputCls} value={reason} onChange={e => { changed(); setReason(e.target.value) }} /></Field>
       {!preview && <PrimaryBtn disabled={busy} onClick={() => void check()}>{busy ? 'در حال بررسی…' : 'پیش‌نمایش اصلاح'}</PrimaryBtn>}
