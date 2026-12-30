@@ -59,7 +59,7 @@ export function customerStatement(book: CustomerBook, today: number): StatementD
       previous += delta
       rows.push(amount(heading, delta))
     } else {
-      heading = p.goodsReceipt ? 'رسید جنس' : p.directPayment?.route === 'customerToSupplier' ? 'پرداخت مستقیم به فروشنده' : 'رسید پول'
+      heading = p.consumption ? 'رسید جنس · ' + p.consumption.item : p.goodsReceipt ? 'رسید جنس' : p.directPayment?.route === 'customerToSupplier' ? 'پرداخت مستقیم به فروشنده' : 'رسید پول'
       if (p.goodsReceipt) rows.push(...items(p.goodsReceipt.snapshot.lines))
       receipts -= delta
       rows.push(amount('مبلغ رسید', -delta))

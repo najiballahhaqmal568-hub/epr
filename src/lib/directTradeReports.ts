@@ -34,12 +34,13 @@ export interface DirectPeriodSummary {
  */
 export function isCustomerCashReceipt(p: Payment): boolean {
   return p.partyType === 'customer' && !p.deleted && p.amount > 0 && !p.directPayment && !p.goodsReceipt &&
-    !p.shipping && !p.correctedByUuid && (p.via === undefined || p.via === 'cash')
+    !p.shipping && !p.consumption && !p.correctedByUuid && (p.via === undefined || p.via === 'cash')
 }
 
 export function isCustomerGoodsReceipt(p: Payment, ready: ReadonlySet<string>): boolean {
   return p.partyType === 'customer' && !p.deleted && !p.correctedByUuid &&
-    p.goodsReceipt?.status === 'active' && ready.has(p.goodsReceipt.receiptUuid)
+    ((!!p.consumption && p.via === 'goods' && p.cashDelta === 0) ||
+     (p.goodsReceipt?.status === 'active' && ready.has(p.goodsReceipt.receiptUuid)))
 }
 
 export function ordinaryCustomerCollections(payments: Payment[]): number {

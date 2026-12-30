@@ -1,5 +1,5 @@
 import FixedContracts from './FixedContracts'
-import { expensesForPeriod } from '../../lib/fixedExpenses'
+import { consumptionExpenses, expensesForPeriod } from '../../lib/fixedExpenses'
 import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -53,7 +53,8 @@ export function ExpenseList({
     const month = await expensesForPeriod(monthStart, Number.MAX_SAFE_INTEGER)
     const older = await db.expenses.where('date').below(monthStart).reverse()
       .filter(e => !e.contractTransfer && !e.deleted && !e.shopClosed).limit(300).toArray()
-    return month.concat(older).filter(e => !e.shopClosed && !(e.shippingPaymentUuid && e.amount === 0))
+    const goods = await consumptionExpenses(0, monthStart)
+    return month.concat([...older, ...goods].sort((a,b) => b.date - a.date).slice(0, 300)).filter(e => !e.shopClosed && !(e.shippingPaymentUuid && e.amount === 0))
   }, [monthStart, dayStart])
   // برداشت‌های شریک به شکل حرکت صندوق ثبت می‌شوند — این‌ها را هم در لیست مصارف نشان بده
   const partnerDraws = useLiveQuery(
@@ -181,7 +182,7 @@ export function ExpenseList({
       </div>
       {filtered.length === 0 && <Empty text="مصرفی ثبت نشده." hint="نان، کرایه، برق — هر پولی که برای دکان خرج شد اینجا بنویسید تا مفاد درست حساب شود." />}
       {visibleRows.map((e) => (
-        <div key={e.id ?? ('contractId' in e ? e.contractId + '-' + e.date : '')} className="mb-2 rounded-xl border border-slate-100 bg-white p-3 shadow-sm">
+        <div key={e.id ?? ('consumptionId' in e ? 'goods-' + e.consumptionId : 'contractId' in e ? e.contractId + '-' + e.date : '')} className="mb-2 rounded-xl border border-slate-100 bg-white p-3 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
               <p className="font-bold text-slate-800">
@@ -200,7 +201,7 @@ export function ExpenseList({
             </div>
             <div className="text-left">
               <p className={`font-bold ${TYPE_COLORS[e.type]}`}>{fmtMoney(e.amount)}</p>
-              {!e.partner && !('contractId' in e) && (
+              {!e.partner && !('contractId' in e) && !('consumptionId' in e) && (
                 <button className="min-h-11 px-2 text-sm font-bold text-teal-700" aria-label={`جزئیات ${e.categoryName}`} onClick={() => setDetailId(e.id!)}>
                   جزئیات
                 </button>

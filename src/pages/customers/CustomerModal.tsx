@@ -27,6 +27,8 @@ export function CustomerModal({
   const [name, setName] = useState(customer?.name ?? (isPhoneSearch(search) ? '' : search))
   const [phone, setPhone] = useState(customer?.phone ?? (isPhoneSearch(search) ? search : ''))
   const [fatherName, setFatherName] = useState(customer?.fatherName ?? '')
+  const [area, setArea] = useState(customer?.area ?? '')
+  const [shopkeeper, setShopkeeper] = useState(!!customer?.shopkeeper)
   const [address, setAddress] = useState(customer?.address ?? '')
   const [note, setNote] = useState(customer?.note ?? '')
   const [type, setType] = useState(customer?.type ?? defaultType ?? 'retail')
@@ -43,6 +45,7 @@ export function CustomerModal({
   const [sharedPhone, setSharedPhone] = useState(false)
   const [error, setError] = useState('')
   const contacts = useLiveQuery(() => db.customers.filter(c => !c.deleted).toArray(), [])
+  const areas = [...new Set(contacts?.map(c => c.area?.trim()).filter(Boolean))]
   const families = [...new Set(contacts?.map(c => c.family?.trim()).filter(Boolean))]
   const key = phoneKey(phone)
   const duplicates = key ? contacts?.filter(c => c.id !== customer?.id && phoneKey(c.phone) === key) ?? [] : []
@@ -51,7 +54,7 @@ export function CustomerModal({
   async function save() {
     const data = {
       name: name.trim(), phone: phone.trim(), fatherName: fatherName.trim(),
-      address: address.trim(), note: note.trim(), type,
+      area: area.trim(), shopkeeper, address: address.trim(), note: note.trim(), type,
       family: family.trim() || undefined,
       flag: flag || null,
       creditLimit,
@@ -101,6 +104,13 @@ export function CustomerModal({
       <Field label="نام پدر">
         <input className={inputCls} value={fatherName} onChange={e => setFatherName(e.target.value)} />
       </Field>
+      <Field label="منطقه">
+        <input className={inputCls} value={area} maxLength={80} list="customer-areas" placeholder="مثلاً کارته چهار" onChange={e => setArea(e.target.value)} />
+        <datalist id="customer-areas">{areas.map(a => <option key={a} value={a} />)}</datalist>
+      </Field>
+      <label className="mb-2 flex min-h-11 items-center gap-2 text-sm font-bold">
+        <input type="checkbox" checked={shopkeeper} onChange={e => setShopkeeper(e.target.checked)} /> مشتری دوکاندار است
+      </label>
       <Field label="آدرس">
         <input className={inputCls} value={address} onChange={e => setAddress(e.target.value)} />
       </Field>

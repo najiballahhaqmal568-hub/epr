@@ -1,3 +1,6 @@
+import ConsumptionForm from './ConsumptionForm'
+import ContactForm, { ContactHistory } from './ContactForm'
+import { undoConsumption } from '../../lib/consumption'
 import RentOffsetButton from '../expenses/RentOffsetButton'
 import CreditReview from './CreditReview'
 import CustomerStatement from './CustomerStatement'
@@ -24,6 +27,8 @@ import CustomerGoodsReceiptModal from './CustomerGoodsReceiptModal'
 import CustomerGoodsReceiptDetail from './CustomerGoodsReceiptDetail'
 
 export function CustomerDetail({ customer, onClose, startPay = false }: { customer: Customer; onClose: () => void; startPay?: boolean }) {
+  const [showContact, setShowContact] = useState<Customer>()
+  const [showConsumption, setShowConsumption] = useState<Customer>()
   const [showPay, setShowPay] = useState(startPay)
   const [payError, setPayError] = useState('')
   const [directUuid, setDirectUuid] = useState<string | null>(null)
@@ -57,6 +62,8 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
     () => db.payments.where('[partyType+partyId]').equals(['customer', customer.id!]).filter((p) => !p.deleted).reverse().sortBy('date'),
     [customer.id]
   )
+  const consumptionAudit = useLiveQuery(() => db.payments.where('[partyType+partyId]').equals(['customer', customer.id!])
+    .filter(p => !!p.deleted && !!p.consumption).toArray(), [customer.id])
   const receiptAudit = useLiveQuery(() => db.payments.where('[partyType+partyId]').equals(['customer', customer.id!]).filter(p => Boolean(p.goodsReceipt)).toArray(), [customer.id])
   const returns = useLiveQuery(
     () => db.returns.filter((r) => !r.deleted && r.kind === 'customer' && r.partyId === customer.id).toArray(),
@@ -97,6 +104,8 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
         )}
       </div>
 
+      {(c.area || c.shopkeeper) && <p className="mb-2 text-sm font-bold">{[c.shopkeeper && 'دوکاندار', c.area].filter(Boolean).join(' · ')}</p>}
+      {!accessFlags.isStaff && <ContactHistory customer={c} />}
       {(c.fatherName || c.phone || c.address || c.note || c.family) && (
         <details className="surface mb-3 p-3 text-sm leading-7 [overflow-wrap:anywhere]">
           <summary className="cursor-pointer font-bold">مشخصات مشتری</summary>
@@ -140,6 +149,10 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
           ویرایش حساب
         </button>
         {!accessFlags.readOnly && role === 'owner' && <button className="party-action" disabled={c.balance <= 0} aria-describedby={c.balance <= 0 ? 'goods-receipt-disabled-reason' : undefined} onClick={() => receiptEnabled ? setReceiptEntry(true) : setReceiptEnable(true)}>کفش گرفتیم</button>}
+        {!accessFlags.isStaff && !accessFlags.readOnly && c.balance > 0 && <>
+          <button className="party-action" onClick={() => setShowContact(c)}>ثبت پیگیری</button>
+          <button className="party-action" disabled={mismatch} onClick={() => setShowConsumption(c)}>جنس مصرفی گرفتیم</button>
+        </>}
         {c.balance > 0 && c.uuid && !mismatch && <RentOffsetButton debtorUuid={c.uuid} />}
       </div>
       {!accessFlags.readOnly && role === 'owner' && c.balance <= 0 && <p id="goods-receipt-disabled-reason" className="mb-3 text-xs text-slate-500">برای گرفتن کفش بابت طلب، مشتری باید به ما بدهکار باشد (باید بگیریم).</p>}
@@ -254,6 +267,11 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
               {r.source?.table === 'payments' && (
                 (() => {
                   const p = (payments ?? []).find((x) => x.id === r.source!.id)
+                  if (p?.consumption) return !accessFlags.isStaff && !accessFlags.readOnly &&
+                    <button className="mt-2 min-h-11 text-xs font-bold text-red-700" onClick={async () => {
+                      if (!confirm('مصرف ' + p.consumption!.item + ' برگشت شود و ' + fmtMoney(p.amount) + ' دوباره به قرض مشتری اضافه شود؟')) return
+                      try { await undoConsumption(p) } catch (e) { alert(e instanceof Error ? e.message : String(e)) }
+                    }}>برگشت جنس مصرفی</button>
                   if (p?.rentOffset) return <p className="mt-1 text-xs text-slate-500">برگشت انتقال از دفتر کرایه</p>
                   if (p?.directPayment) return <button className="mt-2 rounded-lg bg-teal-50 p-2 text-xs font-bold text-teal-800" onClick={() => setDirectUuid(p.directPayment!.tradeUuid)}>جزئیات فروش مستقیم</button>
                   if (p?.goodsReceipt) return <button className="mt-2 rounded-lg bg-teal-50 p-2 text-xs font-bold text-teal-800" onClick={() => setReceiptUuid(p.goodsReceipt!.receiptUuid)}>جزئیات دریافت جنس</button>
@@ -302,7 +320,7 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
             // «تاریخچه»: کی ثبت شد، چه کسی، و هر اصلاح با دلیلش — فقط برای سندهای عادی
             if (r.source?.table === 'payments') {
               const p = (payments ?? []).find((x) => x.id === r.source!.id)
-              if (!p || p.rentOffset || p.directPayment || p.goodsReceipt || p.shipping) return null
+              if (!p || p.consumption || p.rentOffset || p.directPayment || p.goodsReceipt || p.shipping) return null
               return <HistoryToggle label={r.label}>{() => <PaymentTimeline payment={p} created={p.amount < 0 ? 'قرض قبلی نوشته شد' : 'پول دریافت شد'} />}</HistoryToggle>
             }
             if (r.source?.table === 'sales') {
@@ -315,6 +333,9 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
         </div>
       ))}
       {ledger.length === 0 && <p className="text-sm text-slate-400">هنوز سندی نیست.</p>}
+      {!!consumptionAudit?.length && <details className="my-3 text-sm"><summary>جنس مصرفی برگشت‌شده</summary>
+        {consumptionAudit.map(p => <p key={p.id}>{p.note} · {fmtMoney(p.amount)} · {fmtDate(p.cancelledAt ?? p.date)}</p>)}
+      </details>}
       {receiptAudit?.some(p => p.deleted) && <details className="mb-3 rounded-xl border border-slate-200 p-3 text-sm"><summary className="cursor-pointer font-bold">رد حساب دریافت‌های اصلاح یا باطل‌شده</summary>{receiptAudit.filter(p => p.deleted).map(p => <button key={p.uuid} className="mt-2 block text-right font-bold text-teal-700" onClick={() => setReceiptUuid(p.goodsReceipt!.receiptUuid)}>{fmtDate(p.date)} · {fmtMoney(p.amount)} · جزئیات سند باطل‌شده</button>)}</details>}
 
       {toDelete && (
@@ -406,6 +427,8 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
         </Modal>
       )}
 
+      {showContact && <ContactForm customer={showContact} onClose={() => setShowContact(undefined)} />}
+      {showConsumption && <ConsumptionForm customer={showConsumption} onClose={() => setShowConsumption(undefined)} />}
       {showEdit && <CustomerModal customer={c} onClose={() => setShowEdit(false)} />}
     </Modal>
   )

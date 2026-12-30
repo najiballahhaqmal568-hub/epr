@@ -3,12 +3,13 @@ import { reviewCustomerGoodsReceipt } from './customerGoodsReceiptState'
 import { isCustomerCashReceipt, isCustomerGoodsReceipt } from './directTradeReports'
 import { addCalendarDays, jalaliDateParts, startOfDay } from './format'
 
-export interface ReceiptTotals { cash: number; goods: number; total: number }
+export interface ReceiptTotals { cash: number; goods: number; consumed?: number; total: number }
 export interface ReceiptMonth extends ReceiptTotals { payments: Payment[] }
 
 const empty = (): ReceiptTotals => ({ cash: 0, goods: 0, total: 0 })
 function add(totals: ReceiptTotals, p: Payment) {
-  totals[p.goodsReceipt ? 'goods' : 'cash'] += p.amount
+  if (p.consumption) totals.consumed = (totals.consumed ?? 0) + p.amount
+  totals[p.goodsReceipt || p.consumption ? 'goods' : 'cash'] += p.amount
   totals.total += p.amount
 }
 

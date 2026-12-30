@@ -33,10 +33,15 @@ export function findPeople(accounts: PersonAccount[], query: string) {
   const phones = new Set<string>()
   const matches = new Set<string>()
   for (const { key, name, person } of accounts) {
-    const fields = [name, person.name, 'fatherName' in person ? person.fatherName : undefined,
-      'fixedContract' in person ? person.fixedContract?.place : undefined]
-    if (!(term && fields.some(f => f && compact(f).includes(term))) && !matchesPhone(person.phone, query)) continue
+    const identity = [name, person.name, 'fixedContract' in person ? person.fixedContract?.place : undefined]
+    const details = ['area' in person ? person.area : undefined, 'fatherName' in person ? person.fatherName : undefined]
+    const contains = (value?: string) => Boolean(term && value && compact(value).includes(term))
+    const direct = identity.some(contains) || matchesPhone(person.phone, query)
+    if (!direct && !details.some(contains)) continue
     matches.add(key)
+    // Area and father's name narrow a search. A shared phone or name must
+    // not bring in customers from another area when only these fields match.
+    if (!direct) continue
     if (compact(name)) names.add(compact(name))
     const phone = phoneKey(person.phone)
     if (phone.length >= 9) phones.add(phone)

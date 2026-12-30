@@ -1,3 +1,4 @@
+import { validConsumption } from './consumptionReceipt'
 import { validRentOffset } from './rentOffsetRefs'
 import { SYNC_TABLES, type SyncTable } from '../db'
 
@@ -64,6 +65,22 @@ export function validateBackup(version: unknown, data: Record<string, Row[]>, re
       numeric(row.stockQty, table)
       numeric(row.purchasePrice, table)
     }
+    if (table === 'customers') {
+      if ((row.area != null && typeof row.area !== 'string') ||
+          (row.shopkeeper != null && typeof row.shopkeeper !== 'boolean')) invalid(table)
+      if (row.contacts != null) {
+        if (!Array.isArray(row.contacts)) invalid(table)
+        for (const contact of row.contacts as Row[]) {
+          if (!contact || typeof contact.id !== 'string' || !Number.isFinite(contact.at) ||
+            !['call','visit','message'].includes(String(contact.channel)) ||
+            !['promise','missed','noAnswer','noPhone','again'].includes(String(contact.result)) ||
+            (contact.note != null && typeof contact.note !== 'string') ||
+            (contact.next != null && !Number.isFinite(contact.next)) ||
+            (contact.result === 'promise' && !Number.isFinite(contact.promise)) ||
+            (contact.amount != null && (!Number.isSafeInteger(contact.amount) || Number(contact.amount) <= 0))) invalid(table)
+        }
+      }
+    }
     if (table === 'customers' || table === 'suppliers') numeric(row.balance, table)
     if (['sales', 'purchases', 'adjustments', 'returns', 'payments', 'expenses', 'cashMovements'].includes(table)) numeric(row.date, table)
     if (['payments', 'expenses', 'cashMovements', 'returns'].includes(table)) numeric(row.amount, table)
@@ -78,6 +95,7 @@ export function validateBackup(version: unknown, data: Record<string, Row[]>, re
     }
     link('customers', row.customerId)
     link('expenseCategories', row.categoryId)
+    if (table === 'payments' && row.consumption != null && !validConsumption(row)) invalid('جنس مصرفی')
     if (table === 'payments' && (row.rentOffset || row.via === 'rent' || row.contractSupplierId != null)) {
       const person = data[row.partyType === 'customer' ? 'customers' : 'suppliers']?.find(s => s.id === row.partyId)
       const account = data.suppliers?.find(s => s.id === row.contractSupplierId)

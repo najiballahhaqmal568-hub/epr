@@ -1,3 +1,4 @@
+import DebtFollowUp from './customers/DebtFollowUp'
 import { Icon } from '../components/Icon'
 import { findPeople, personAccounts, type PersonAccount } from '../lib/personAccounts'
 import AccountDetail from './AccountDetail'
@@ -17,7 +18,7 @@ function AccountRow({ row, open }: { row: PersonAccount; open: () => void }) {
   return <button className="account-row" onClick={open}>
     <span className="account-initial" data-side={partner ? 'settled' : side} aria-hidden="true">{row.name.trim().slice(0, 1)}</span>
     <span className="min-w-0 flex-1"><strong className="break-words">{person.name}</strong>
-      <small>{role}{'fatherName' in person && person.fatherName && ' · ولد ' + person.fatherName}
+      <small>{role}{'area' in person && person.area && ' · ' + person.area}{'fatherName' in person && person.fatherName && ' · ولد ' + person.fatherName}
         {person.phone && <bdi dir="ltr"> {person.phone}</bdi>}</small>
     </span>
     <span className="max-w-[48%] break-words text-end">
@@ -56,11 +57,12 @@ export default function Accounts({ openCustomers, openPurchases, openExpenses }:
   const renderRow = (a: PersonAccount) => <AccountRow key={a.key} row={a} open={() => setSelected(a.key)} />
   const close = () => setSelected(null)
   return <div className="p-4">
-    <div className="page-heading"><div><h1>حساب‌ها</h1><p>نام یا شمارهٔ تماس را بنویسید تا حساب‌های شخص را یکجا ببینید.</p></div></div>
+    <div className="page-heading"><div><h1>حساب‌ها</h1><p>با نام، شمارهٔ تماس یا منطقه جستجو کنید.</p></div></div>
+    <DebtFollowUp />
     <CollectionsReport />
     <div className="relative">
       <Icon name="search" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-500" />
-      <input className={inputCls + ' pr-11'} aria-label="جستجوی حساب" placeholder="نام یا شمارهٔ تماس…" value={search} onChange={e => { setSearch(e.target.value); setFilter(null) }} />
+      <input className={inputCls + ' pr-11'} aria-label="جستجوی حساب" placeholder="نام، شمارهٔ تماس یا منطقه…" value={search} onChange={e => { setSearch(e.target.value); setFilter(null) }} />
     </div>
     {!people && <>
     <details className="surface my-4 p-4"><summary className="font-bold">افزودن و مدیریت حساب‌ها</summary><div className="mt-3 grid grid-cols-2 gap-2">

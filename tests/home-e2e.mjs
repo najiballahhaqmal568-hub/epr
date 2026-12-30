@@ -21,9 +21,15 @@ async function assertReadableInAllModes(label) {
   await page.evaluate(async () => (await import('/src/lib/displayMode.ts')).setDisplayMode('light'))
 }
 
+async function openHome() {
+  // Modal cleanup schedules history.back(). Let that finish before navigating.
+  await page.waitForFunction(() => !history.state?.modal)
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+}
+
 async function reloadAt(date) {
   await page.clock.setFixedTime(date)
-  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  await openHome()
   await page.getByRole('heading', { name: 'خانه', exact: true }).waitFor()
 }
 const text = async (locator) => (await locator.innerText()).replace(/\s+/g, ' ')
@@ -212,7 +218,7 @@ try {
     const { db } = await import('/src/db.ts')
     await db.settings.put({ key: 'cachedProfile', value: { user_id: 'synthetic-staff', shop_id: 'synthetic-shop', role: 'staff', name: 'کارگر آزمایشی' } })
   })
-  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  await openHome()
   await page.getByRole('heading', { name: 'میز فروش', exact: true }).waitFor()
   await page.locator('nav').getByRole('button', { name: 'خانه', exact: true }).click()
   await page.getByRole('heading', { name: 'خانه', exact: true }).waitFor()

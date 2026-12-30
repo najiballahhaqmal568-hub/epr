@@ -1,3 +1,5 @@
+import DebtFollowUp from './customers/DebtFollowUp'
+import { normalizeSearch } from '../lib/search'
 import { AmountLink, type AmountLine } from '../components/AmountDetails'
 import { matchesPhone } from '../lib/customerContact'
 import CollectionsReport from './customers/CollectionsReport'
@@ -38,11 +40,16 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
 
   const today = useShopDay()
   const customers = useLiveQuery(async () => withCurrentPromises(await db.customers.orderBy('name').filter((c) => !c.deleted).toArray()), [])
-  const inView = customers?.filter((c) => (c.type ?? 'retail') === view) ?? []
+  const [area, setArea] = useState('')
+  const regions = new Map<string, string>()
+  for (const c of customers ?? []) if (c.area?.trim()) regions.set(normalizeSearch(c.area), c.area)
+  const inView = customers?.filter(c => (c.type ?? 'retail') === view && (!area || (normalizeSearch(c.area ?? '') || '-') === area)) ?? []
+  const term = normalizeSearch(search)
   const filtered = inView.filter(
     (c) =>
       !search ||
       c.name.includes(search) ||
+      (Boolean(term) && normalizeSearch(c.area ?? '').includes(term)) ||
       c.fatherName?.includes(search) ||
       matchesPhone(c.phone, search) ||
       (c.family ?? '').includes(search) ||
@@ -142,6 +149,7 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
             {c.family?.trim() && <span className="customer-row-family"> ({c.family.trim()})</span>}
           </span>
           {c.bookPage?.trim() && <small className="font-bold">📖 صفحهٔ {c.bookPage.trim()}</small>}
+          {(c.area || c.shopkeeper) && <small>{[c.area, c.shopkeeper && 'دوکاندار'].filter(Boolean).join(' · ')}</small>}
           {c.phone && <small dir="ltr" className="customer-row-phone">{c.phone}</small>}
           {overdue && <small className="font-bold text-red-700">وعده گذشته: {promiseLabel(c.promiseDate!)}</small>}
           {!overdue && c.balance > 0 && c.promiseDate && <small>وعده: {promiseLabel(c.promiseDate)}</small>}
@@ -160,6 +168,7 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
         <div><h1>مشتریان</h1><p>دفتر پرچون و عمده، خانواده‌ها و صفحهٔ دفتر</p></div>
         {onBack && <button onClick={onBack} className="customers-back" aria-label="برگشت">برگشت</button>}
       </div>
+      <DebtFollowUp />
       <CollectionsReport />
       <div className="segmented mb-4" role="group" aria-label="دفتر مشتریان">
         <button onClick={() => setView('retail')} aria-pressed={view === 'retail'}>دفتر پرچون</button>
@@ -167,10 +176,16 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
       </div>
       <dl className="surface customers-summary">
         <div><dt>مجموع قرض {view === 'retail' ? 'پرچون' : 'عمده'}</dt><dd className="inventory-money text-red-700"><AmountLink title={'مجموع قرض ' + (view === 'retail' ? 'پرچون' : 'عمده')} value={viewDebt} lines={debts} /></dd></div>
-        <div><dt>مشتری در این دفتر</dt><dd>{fmtNum(inView.length)}</dd></div>
+        <div><dt>{area ? 'مشتری در این منطقه' : 'مشتری در این دفتر'}</dt><dd>{fmtNum(inView.length)}</dd></div>
       </dl>
       <section className="inventory-management" aria-label="جستجو و چیدمان مشتریان">
-        <input className={inputCls} type="search" aria-label="جستجوی مشتری" placeholder="جستجو نام، تلفن، خانواده یا صفحهٔ دفتر..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className={inputCls} type="search" aria-label="جستجوی مشتری" placeholder="نام، تیلفون، منطقه، خانواده یا صفحهٔ دفتر…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        {(regions.size > 0 || area) && <select className={inputCls + ' mt-2'} aria-label="منطقهٔ مشتریان" value={area} onChange={e => setArea(e.target.value)}>
+          <option value="">همهٔ مناطق</option>
+          {[...regions].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          {area && area !== '-' && !regions.has(area) && <option value={area}>{area}</option>}
+          <option value="-">بدون منطقه</option>
+        </select>}
         <p className="inventory-section-label mt-3">چیدمان:</p>
         <div className="inventory-sorts" role="group" aria-label="چیدمان مشتریان">
           {SORTS.map((o) => (

@@ -1,3 +1,4 @@
+import { consumptionExpenses } from '../../lib/fixedExpenses'
 import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -39,7 +40,10 @@ export function PartnersCard() {
   const partners = useLiveQuery(() => db.suppliers.filter((x) => !x.deleted && x.kind === 'partner').toArray(), [])
   const movements = useLiveQuery(() => db.cashMovements.filter((m) => !m.deleted).toArray(), [])
   const privateExpenses = useLiveQuery(
-    () => db.expenses.filter((e) => e.type === 'home' || e.type === 'personal').toArray(),
+    async () => [
+      ...await db.expenses.filter((e) => e.type === 'home' || e.type === 'personal').toArray(),
+      ...await consumptionExpenses(0, Number.MAX_SAFE_INTEGER).then(rows => rows.filter(e => e.type === 'home'))
+    ],
     []
   )
   const today = useAccountingDay()

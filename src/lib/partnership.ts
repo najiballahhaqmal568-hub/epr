@@ -1,3 +1,4 @@
+import { consumptionExpenses } from './fixedExpenses'
 /**
  * حساب شراکت — سرمایه، سهم، شروع و بستن سال.
  *
@@ -252,13 +253,13 @@ export async function setYearStart(date: number): Promise<void> {
   if (date === current) return
   const from = Math.min(current, date)
   const to = Math.max(current, date)
-  const [movements, expenses] = await Promise.all([db.cashMovements.toArray(), db.expenses.toArray()])
+  const [movements, expenses, goods] = await Promise.all([db.cashMovements.toArray(), db.expenses.toArray(), consumptionExpenses(from, to)])
   const inRange = (d: number) => d >= from && d < to
   const draws = [
     ...movements
       .filter((m) => !m.deleted && inRange(m.date) && (m.type === 'withdrawal' || ((m.type === 'homeExpense' || m.type === 'personalExpense') && !m.drawAccountedByExpense)))
       .map((m) => Math.abs(m.amount)),
-    ...expenses.filter((e) => !e.deleted && inRange(e.date) && typeof e.drawAmount === 'number').map((e) => e.drawAmount as number)
+    ...[...expenses, ...goods].filter((e) => !e.deleted && inRange(e.date) && typeof e.drawAmount === 'number').map((e) => e.drawAmount as number)
   ]
   if (draws.length) {
     throw new Error(`بین این دو تاریخ ${draws.length} برداشت یا مصرف خانه/شخصی (جمعاً ${fmtMoney(draws.reduce((x, y) => x + y, 0))}) ثبت شده؛ با جابه‌جا کردن تاریخ، مفاد سال به‌غلط عوض می‌شود. برای سالِ نو از «بستن سال» یا «شروع سال مالی» استفاده کنید.`)

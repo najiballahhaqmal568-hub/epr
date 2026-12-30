@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { db, type Customer, type Payment, type ReturnDoc, type Sale } from '../db'
+import { isCustomerCashReceipt } from './directTradeReports'
 import { effectsOf } from './effects'
 import { fmtDateShort, fromDateInput } from './format'
 
@@ -39,6 +40,16 @@ export function useShopDay() {
 export function currentPromises(customers: Customer[], sales: Sale[], payments: Payment[], returns: ReturnDoc[]) {
   const parties = new Map(customers.filter(c => c.promiseDate && !c.deleted).map(c => [c.id!, c]))
   const history = new Map<number, { date: number; delta: number; promised?: number }[]>()
+  // A promise for an instalment can be met while the account still has a
+  // balance. Recompute from live receipts so cancelling one restores the reminder.
+  const collected = new Map<number, number>()
+  for (const p of payments) {
+    const c = parties.get(p.partyId)
+    if (!c?.promiseSetAt || p.partyType !== 'customer' || p.date <= c.promiseSetAt ||
+        p.deleted || p.correctedByUuid || p.amount <= 0) continue
+    if (isCustomerCashReceipt(p) || p.consumption || p.goodsReceipt?.status === 'active' || p.directPayment)
+      collected.set(p.partyId, (collected.get(p.partyId) ?? 0) + p.amount)
+  }
   const docs = { sales, payments, returns }
   for (const kind of ['sales', 'payments', 'returns'] as const) {
     for (const doc of docs[kind]) {
@@ -54,6 +65,8 @@ export function currentPromises(customers: Customer[], sales: Sale[], payments: 
   return customers.map(c => {
     const events = history.get(c.id!)
     if (!events || !c.promiseDate) return c
+    const instalment = c.contacts?.find(a => a.at === c.promiseSetAt && a.promise === c.promiseDate)?.amount
+    if (instalment && (collected.get(c.id!) ?? 0) >= instalment) return { ...c, promiseDate: undefined }
     // Work backwards from the current balance. At equal timestamps a new sale
     // can follow settlement in the same tick. An explicit new promise wins.
     events.sort((a,b) => b.date - a.date || b.delta - a.delta)

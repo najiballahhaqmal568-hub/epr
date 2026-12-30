@@ -58,7 +58,7 @@ export async function voidContract(id: number) {
   })
 }
 
-export type ReportExpense = Expense & { contractId?: number }
+export type ReportExpense = Expense & { contractId?: number; consumptionId?: number }
 
 export function dailyCharges(s: Supplier, from: number, until: number, now = Date.now()) {
   const c = s.fixedContract
@@ -82,12 +82,27 @@ export function dailyCharges(s: Supplier, from: number, until: number, now = Dat
   return rows
 }
 
+// Project the one receipt into reports. It must never be posted again as an expense.
+export async function consumptionExpenses(from: number, until: number): Promise<ReportExpense[]> {
+  const payments = await db.payments.where('date').between(from, until, true, false)
+    .filter(p => !!p.consumption && !p.deleted && p.partyType === 'customer' && p.via === 'goods' && p.cashDelta === 0).toArray()
+  return payments.map(p => {
+    const { item, type, partnerName } = p.consumption!
+    return {
+      date: p.date, type, amount: p.amount, cashPaid: 0, consumptionId: p.id,
+      categoryName: 'جنس مصرفی بابت قرض', note: [item, p.partyName, partnerName].filter(Boolean).join(' · '),
+      ...(type === 'home' ? { drawAmount: p.amount, partnerName } : {})
+    }
+  })
+}
+
 /** Reporting only. Never pass calculated rows to sync, corrections or cash posting. */
 export async function expensesForPeriod(from: number, until: number, now = Date.now()): Promise<ReportExpense[]> {
   if (from >= until) return []
-  const [rows, accounts] = await Promise.all([
+  const [goods, rows, accounts] = await Promise.all([
+    consumptionExpenses(from, until),
     db.expenses.where('date').between(from, until, true, false).filter(e => !e.contractTransfer && !e.deleted).toArray(),
     db.suppliers.filter(s => !s.deleted && !!s.fixedContract).toArray()
   ])
-  return [...rows, ...accounts.flatMap(s => dailyCharges(s, from, until, now))]
+  return [...rows, ...goods, ...accounts.flatMap(s => dailyCharges(s, from, until, now))]
 }

@@ -1,3 +1,4 @@
+import { consumptionExpenses } from './fixedExpenses'
 import { db, saleCashPaid, type CashMovement } from '../db'
 import { unresolved } from './countConflicts'
 import { boxOf } from './financialPosting'
@@ -92,14 +93,16 @@ async function reviewCapital(books: Books, assets: number, now: number) {
   const start = Math.max(Number(year?.value ?? 0), Number(closed?.value ?? 0))
   if (!partners.length || partners.some(p => !Number.isFinite(p.capital)) || !Number.isFinite(start) || start <= 0 || start > now) return null
 
-  const [overview, adjustment] = await Promise.all([partnershipOverview(partners, now), contractCapitalAdjustment()])
+  const [overview, adjustment, goods] = await Promise.all([
+    partnershipOverview(partners, now), contractCapitalAdjustment(), consumptionExpenses(start, now + 1)
+  ])
   if (overview.netProfit === undefined) return null
   const capital = partners.reduce((sum, p) => sum + (p.capital ?? 0), 0)
   const names = new Set(partners.map(p => p.name))
   const inYear = (row: { date: number; partnerName?: string }) =>
     row.date >= start && (!row.partnerName || names.has(row.partnerName))
   const draws = books.movements.reduce((sum, m) => inYear(m) && isCashDraw(m) ? sum - m.amount : sum, 0)
-    + books.expenses.reduce((sum, e) => inYear(e) && isExpenseDraw(e) ? sum + e.drawAmount! : sum, 0)
+    + [...books.expenses, ...goods].reduce((sum, e) => inYear(e) && isExpenseDraw(e) ? sum + e.drawAmount! : sum, 0)
   const expected = afn(capital + adjustment + overview.netProfit - draws)
   const difference = assets - expected
   const hints: string[] = []

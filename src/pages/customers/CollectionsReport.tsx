@@ -36,7 +36,7 @@ function CollectionsBody({ customerId }: { customerId?: number }) {
   if (!report) return <Skeleton label="در حال خواندن رسیدها…" />
   const { all, debt, pending, todayTotal, current, currentYear, years, monthAt } = report
   const receiptLines = (since = 0) => report.receipts().filter(p => p.date >= since)
-    .map(p => ({ label: p.partyName, date: p.date, amount: p.amount, note: p.goodsReceipt ? 'کفش' : 'پول نقد' }))
+    .map(p => ({ label: p.partyName, date: p.date, amount: p.amount, note: p.consumption ? p.consumption.item : p.goodsReceipt ? 'کفش' : 'پول نقد' }))
   const year = selectedYear && years.has(selectedYear) ? selectedYear : currentYear
   const annual = years.get(year)!
   const months = AF_MONTHS.map((name, i) => {
@@ -80,7 +80,7 @@ function CollectionsBody({ customerId }: { customerId?: number }) {
     </div>
     <section className="surface overflow-hidden" aria-label="گراف و جدول رسیدهای ماهوار">
       <div className="grid grid-cols-[1fr_1.3fr_1.3fr_1.5fr] gap-1 bg-[var(--surface-grouped)] px-2 py-3 text-xs font-bold">
-        <span>ماه</span><span className="text-[var(--action)]">نقدی</span><span className="text-[var(--success)]">با کفش</span><span>جمله</span>
+        <span>ماه</span><span className="text-[var(--action)]">نقدی</span><span className="text-[var(--success)]">با جنس</span><span>جمله</span>
       </div>
       {months.map(({ name, key, totals }) => {
         const future = key > current
@@ -111,7 +111,8 @@ function CollectionsBody({ customerId }: { customerId?: number }) {
 function Split({ totals }: { totals: ReceiptTotals }) {
   return <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-bold">
     <span className="text-[var(--action)]">نقدی · {fmtMoney(totals.cash)}</span>
-    <span className="text-[var(--success)]">با کفش · {fmtMoney(totals.goods)}</span>
+    <span className="text-[var(--success)]">با کفش · {fmtMoney(totals.goods - (totals.consumed ?? 0))}</span>
+    {!!totals.consumed && <span className="text-[var(--success)]">جنس مصرفی · {fmtMoney(totals.consumed)}</span>}
   </div>
 }
 
@@ -139,7 +140,7 @@ function MonthDetails({ report, month, onClose }: { report: Report; month: numbe
         <div className="flex flex-wrap justify-between gap-2 font-bold">
           <span>{p.partyName}</span><span>{fmtMoney(p.amount)}</span>
         </div>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">{fmtDateShort(p.date)} · {p.goodsReceipt
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">{fmtDateShort(p.date)} · {p.consumption ? 'جنس مصرفی' : p.goodsReceipt
           ? 'کفش · ' + fmtNum(p.goodsReceipt.snapshot.lines.reduce((sum, l) => sum + l.qty, 0)) + ' جوره'
           : 'پول نقد'}{p.bookPage && ' · صفحهٔ ' + p.bookPage}</p>
         {p.note && <p className="mt-1 text-xs">{p.note}</p>}

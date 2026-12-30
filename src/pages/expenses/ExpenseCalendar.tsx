@@ -174,17 +174,17 @@ export function ExpenseCalendar({ onAddForDay, onOpenExpense }: { onAddForDay: (
             .filter((e) => !e.shopClosed)
             .sort((a, b) => a.date - b.date)
             .map((e) => (
-              <div key={e.id ?? 'contract-' + e.contractId} className="mb-1 flex items-center justify-between rounded-xl bg-slate-50 p-2 text-sm">
+              <div key={e.id ?? (e.consumptionId ? 'goods-' + e.consumptionId : 'contract-' + e.contractId)} className="mb-1 flex items-center justify-between rounded-xl bg-slate-50 p-2 text-sm">
                 <div className="min-w-0">
                   <p className="font-bold text-slate-800">{e.type === 'withdrawal' ? 'برداشت مالک' : e.categoryName}</p>
                   <p className="text-xs text-slate-500">
-                    {e.contractId ? 'مصرف ثابت' : (e.creditAmount ?? 0) > 0 ? `نقد ${fmtMoney(e.cashPaid ?? 0)} · قرض ${fmtMoney(e.creditAmount ?? 0)}` : 'نقدی'}
+                    {e.consumptionId ? 'از قرض مشتری' : e.contractId ? 'مصرف ثابت' : (e.creditAmount ?? 0) > 0 ? `نقد ${fmtMoney(e.cashPaid ?? 0)} · قرض ${fmtMoney(e.creditAmount ?? 0)}` : 'نقدی'}
                     {e.note ? ` · ${e.note}` : ''}
                   </p>
                 </div>
                 <div className="shrink-0 text-left">
                   <p className="font-bold text-red-600">{fmtMoney(e.amount)}</p>
-                  {!e.contractId && <button className="min-h-11 px-2 font-bold text-teal-700" aria-label={`جزئیات ${e.categoryName}`} onClick={() => {
+                  {!e.contractId && !e.consumptionId && <button className="min-h-11 px-2 font-bold text-teal-700" aria-label={`جزئیات ${e.categoryName}`} onClick={() => {
                     setOpenDay(null)
                     onOpenExpense(e.id!)
                   }}>جزئیات</button>}

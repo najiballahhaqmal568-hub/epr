@@ -109,7 +109,8 @@ export function buildCustomerLedger(sales: Sale[], payments: Payment[], returns:
     events.push({
       key: `p${p.id}`,
       date: p.date,
-      label: p.rentOffset ? 'انتقال به کرایه' : p.goodsReceipt ? 'دریافت جنس بابت طلب' : p.directPayment?.route === 'customerToSupplier' ? 'مشتری مستقیم به فروشنده داده — بدون صندوق' : p.directPayment?.route === 'customerCash' ? 'رسید' : p.shipping ? 'کرایهٔ بار' : p.amount < 0 ? (p.note?.trim() || 'قرض قبلی') : 'دریافت پول',
+      label: p.consumption ? (p.consumption.type === 'home' ? 'جنس بابت قرض · مصرف خانه' : 'جنس بابت قرض · مصرف دکان')
+        : p.rentOffset ? 'انتقال به کرایه' : p.goodsReceipt ? 'دریافت جنس بابت طلب' : p.directPayment?.route === 'customerToSupplier' ? 'مشتری مستقیم به فروشنده داده — بدون صندوق' : p.directPayment?.route === 'customerCash' ? 'رسید' : p.shipping ? 'کرایهٔ بار' : p.amount < 0 ? (p.note?.trim() || 'قرض قبلی') : 'دریافت پول',
       note: p.shipping
         ? [`کل ${fmtNum(p.shipping.total)} — سهم مشتری ${fmtNum(p.shipping.customerShare)} — دریافت نقدی ${fmtNum(p.shipping.received)}`, p.note, correctionNote].filter(Boolean).join(' · ')
         : p.amount < 0 ? undefined : [receiptDestination, p.note, correctionNote].filter(Boolean).join(' · ') || undefined,

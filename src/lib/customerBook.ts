@@ -22,7 +22,7 @@ export function creditHistory(book: CustomerBook, today: number) {
     const source = row.source!
     const payment = source.table === 'payments' ? receipts.get(source.id) : undefined
     const received = payment && payment.amount > 0 && (isCustomerCashReceipt(payment) ||
-      payment.goodsReceipt || payment.directPayment)
+      payment.goodsReceipt || payment.consumption || payment.directPayment)
     if (received && shopDay(row.date) <= today) last = payment
     if (row.delta > 0) {
       const promise = source.table === 'sales' ? invoices.get(source.id)?.promiseDate : undefined

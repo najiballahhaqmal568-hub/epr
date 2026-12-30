@@ -68,7 +68,21 @@ export interface Variant extends Synced {
   mergedVariantUuids?: string[]
 }
 
+export interface DebtContact {
+  id: string
+  at: number
+  channel: 'call' | 'visit' | 'message'
+  result: 'promise' | 'missed' | 'noAnswer' | 'noPhone' | 'again'
+  next?: number
+  promise?: number
+  amount?: number
+  note?: string
+}
+
 export interface Customer extends Synced {
+  area?: string
+  shopkeeper?: boolean
+  contacts?: DebtContact[]
   id?: number
   name: string
   fatherName?: string
@@ -282,6 +296,8 @@ export function landingUnpaidOf(p: Purchase): number {
 }
 
 export interface Payment extends Synced {
+  // One non-cash receipt is also the expense source. No inventory or cash entry.
+  consumption?: { type: 'business' | 'home'; item: string; partnerName?: string }
   /** Non-cash setoff against a rent contract. Local IDs are resolved from UUIDs on sync. */
   rentOffset?: { contractUuid: string; contractName: string; sourceUuid: string }
   contractSupplierId?: number

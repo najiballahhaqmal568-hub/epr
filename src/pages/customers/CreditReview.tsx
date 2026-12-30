@@ -34,7 +34,7 @@ function History({ customer }: { customer: Customer }) {
     {due && <p className={delay > 0 ? caution : ''}>
       وعدهٔ پرداخت {promiseLabel(due)} · {delay > 0 ? fmtNum(delay) + ' روز گذشته' : delay === 0 ? 'امروز' : fmtNum(-delay) + ' روز مانده'}
     </p>}
-    <p>{last ? 'آخرین رسید ' + (last.goodsReceipt ? 'جنس' : last.directPayment ? 'مستقیم' : 'نقدی') + ' · ' +
+    <p>{last ? 'آخرین رسید ' + (last.goodsReceipt || last.consumption ? 'جنس' : last.directPayment ? 'مستقیم' : 'نقدی') + ' · ' +
       fmtMoney(last.amount) + ' · ' + (ago ? fmtNum(ago) + ' روز پیش' : 'امروز') : 'هنوز رسیدی بابت قرض ثبت نشده است.'}</p>
     <details>
       <summary className="cursor-pointer py-1 font-bold text-[var(--action)]">سابقهٔ خوش‌حسابی · {onTime + late

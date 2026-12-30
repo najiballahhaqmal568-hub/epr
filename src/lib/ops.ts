@@ -38,6 +38,7 @@ function assertOrdinaryPurchase(purchase: Purchase): void {
 }
 
 function assertOrdinaryPayment(payment: Payment): void {
+  if (payment.consumption) throw new Error('جنس مصرفی را از دفتر مشتری برگشت دهید.')
   if (payment.rentOffset || payment.via === 'rent') throw new Error('انتقال قرض فقط از دفتر کرایه برگشت می‌شود.')
   if (payment.goodsReceipt) throw new Error(GOODS_RECEIPT_ERROR)
   if (payment.directPayment) throw new Error(DIRECT_PAYMENT_ERROR)

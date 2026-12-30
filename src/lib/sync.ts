@@ -1,3 +1,4 @@
+import { validConsumption } from './consumptionReceipt'
 import { validRentOffset } from './rentOffsetRefs'
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -750,6 +751,11 @@ export async function applyRemoteRow(table: SyncTable, row: { uuid: string; dele
   rec.deleted = row.deleted
   await writeAsRemote([...SYNC_TABLES, 'syncState'], async () => {
     const existing = await db.table(table).where('uuid').equals(row.uuid).first()
+    if (table === 'payments' && (rec.consumption || existing?.consumption)) {
+      if (!row.data.partyUuid || row.data.linkedCash || !validConsumption(rec, existing))
+        throw new RecoverableSyncReferenceError('سند جنس مصرفی نادرست است یا در دو دستگاه فرق دارد.')
+      if (existing?.deleted && !rec.deleted) return
+    }
     // A rent offset is immutable. Its only later revision is cancellation.
     if (table === 'payments' && existing && (existing.rentOffset || rec.rentOffset)) {
       const link = rec.rentOffset as { sourceUuid?: string; contractUuid?: string } | undefined
