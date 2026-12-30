@@ -1,3 +1,4 @@
+import { CustomerPlan } from './PersonalPlan'
 import ConsumptionForm from './ConsumptionForm'
 import ContactForm, { ContactHistory } from './ContactForm'
 import { undoConsumption } from '../../lib/consumption'
@@ -116,6 +117,9 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
           {c.note && <p className="whitespace-pre-wrap">یادداشت · {c.note}</p>}
         </details>
       )}
+      {!accessFlags.readOnly && !accessFlags.isStaff && c.balance > 0 && <div className="mb-3">
+        <CustomerPlan customer={c} today={today} />
+      </div>}
       <CreditReview customer={c} />
       <button className="party-action mb-3 min-h-11 w-full" onClick={() => setShowStatement(true)}>صورت‌حساب مشتری · PDF و واتساپ</button>
       {showStatement && <CustomerStatement id={c.id!} onClose={() => setShowStatement(false)} />}

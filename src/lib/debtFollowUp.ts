@@ -1,3 +1,4 @@
+import { readPlan } from './debtPlan'
 import { accessFlags, db, newUuid, type Customer, type DebtContact, type Payment } from '../db'
 import { daysLate, promiseTimestamp, shopDay, withCurrentPromises } from './paymentPromise'
 import { phoneKey } from './customerContact'
@@ -51,8 +52,9 @@ export function nextContact(c: Customer, today: number, latest?: Payment, weekda
 }
 
 export async function debtBoard(today: number, weekday: number) {
+  const plan = await readPlan(today)
   const [customers, report] = await Promise.all([
-    db.customers.filter(c => !c.deleted && c.balance > 0).toArray().then(withCurrentPromises),
+    db.customers.filter(c => !c.deleted && (c.balance > 0 || plan.today.has(c.uuid!))).toArray().then(withCurrentPromises),
     // Cover both sides of Kabul midnight on devices outside Afghanistan.
     readCollections(addCalendarDays(Date.now(), 1))
   ])
@@ -70,7 +72,7 @@ export async function debtBoard(today: number, weekday: number) {
   const rows = customers.map(c => nextContact(c, today, latest.get(c.id!), weekday))
     .sort((a,b) => (a.next <= today && b.next <= today ? b.late - a.late : 0) ||
       a.next - b.next || b.c.balance - a.c.balance)
-  return { rows, cash, goods }
+  return { rows, cash, goods, plan }
 }
 
 export async function saveContact(target: Customer, channel: DebtContact['channel'], result: DebtContact['result'],

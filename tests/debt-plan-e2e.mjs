@@ -1,0 +1,142 @@
+// Local disposable data only. Scheduling must not write to the customer or financial tables.
+import assert from 'node:assert/strict'
+import { localApp, businessSnapshot } from './local-app.mjs'
+
+const app = await localApp()
+const { page } = app
+const errors = []
+page.on('pageerror', e => errors.push(e.message))
+page.on('dialog', async d => {
+  if (d.type() !== 'confirm') errors.push(d.message())
+  await d.accept()
+})
+const button = (name, root = page) => root.getByRole('button', { name, exact: typeof name === 'string' })
+const card = name => page.getByRole('article', { name })
+const summary = page.getByRole('region', {name:'خلاصهٔ لست'})
+const stats = async (total, done, pending) => {
+  await summary.getByText('مجموع باقی قرض · ' + total + ' ؋').waitFor()
+  await summary.getByText(done + ' انجام‌شده · ' + pending + ' باقی‌مانده').waitFor()
+}
+const open = async () => {
+  await page.locator('nav').getByRole('button',{name:'حساب‌ها'}).click()
+  await button('پیگیری قرض‌ها').click()
+}
+const at = time => page.clock.setFixedTime(new Date('2026-09-29T'+time+'Z'))
+try {
+  await page.setViewportSize({ width:320, height:740 })
+  await at('19:25')
+  await page.evaluate(async () => {
+    const { db } = await import('/src/db.ts')
+    const { addOpeningDebt } = await import('/src/lib/ops.ts')
+    const { promiseTimestamp } = await import('/src/lib/paymentPromise.ts')
+    for (const [name,area,type,balance] of [
+      ['احمد','کارته چهار','retail',5000], ['محمود','کوته سنگی','wholesale',12000],
+      ['کریم','کارته چهار','retail',3000], ['جواد','قلعه نو','retail',700], ['تقی','','retail',0]
+    ]) {
+      const id = await db.customers.add({ name,area,type,balance:0,phone:'0700111222',createdAt:Date.now() })
+      if (balance) await addOpeningDebt('customer',id,name,balance)
+      if (name === 'کریم') await db.customers.update(id,{promiseDate:promiseTimestamp('2026-10-18'),promiseSetAt:Date.now()})
+    }
+  })
+  const original = await businessSnapshot(page)
+  await open()
+  await button('اضافه به لست امروز',card('محمود')).click()
+  await button(/در لست امروز/,card('محمود')).waitFor()
+  await button('لست امروز من').click()
+  await stats('۱۲٬۰۰۰','۰','۱')
+  await button('انتخاب قرضداران برای امروز').click()
+  const picker = page.getByRole('dialog',{name:'انتخاب برای امروز'})
+  await picker.getByLabel('منطقهٔ قرضداران').selectOption({label:'کارته چهار'})
+  await button(/^انتخاب همه · ۲/, picker).click()
+  await picker.getByLabel('منطقهٔ قرضداران').selectOption('')
+  assert.equal(await picker.getByRole('checkbox',{checked:true}).count(),2)
+  assert.equal(await picker.getByRole('checkbox').count(),3)
+  await picker.getByLabel('نوع قرضدار').selectOption('wholesale')
+  assert.equal(await picker.getByRole('checkbox').count(),0)
+  await picker.getByLabel('نوع قرضدار').selectOption('')
+  await picker.getByLabel('جستجو برای لست').fill('کریم')
+  assert.equal(await picker.getByRole('checkbox',{checked:true}).count(),1)
+  await button('افزودن به لست امروز').click()
+  await stats('۲۰٬۰۰۰','۰','۳')
+  await card('کریم').getByText(/وعدهٔ پرداخت ·/).waitFor()
+  assert.equal(await card('احمد').getByRole('link',{name:'تماس'}).getAttribute('href'),'tel:+93700111222')
+  if (process.env.DEBT_PLAN_SCREENSHOT) await page.screenshot({path:process.env.DEBT_PLAN_SCREENSHOT})
+  assert(await page.locator('dialog[open]').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await button('انجام شد',card('کریم')).click()
+  await stats('۲۰٬۰۰۰','۱','۲')
+  await button('فقط باقی‌مانده‌ها').click()
+  assert.equal(await card('کریم').count(),0)
+  await button('دیدن تمام لست').click()
+  await button('بازگشت به باقی‌مانده‌ها',card('کریم')).click()
+  await stats('۲۰٬۰۰۰','۰','۳')
+  await button('لست فردا').click()
+  await button('انتخاب قرضداران برای فردا').click()
+  for (const name of ['محمود','جواد']) await page.getByRole('checkbox',{name:new RegExp(name)}).check()
+  await button('افزودن به لست فردا').click()
+  await summary.getByText(/۱۲٬۷۰۰/).waitFor()
+  await button('از لست بردار',card('جواد')).click()
+  await summary.getByText(/۱۲٬۰۰۰/).waitFor()
+  await button('پیگیری خودکار').click()
+  await button(/جواد/,card('جواد')).click()
+  const detail = page.getByRole('dialog',{name:'حساب جواد'})
+  await button('اضافه به لست فردا',detail).click()
+  await button(/در لست فردا/,detail).waitFor()
+  await page.keyboard.press('Escape')
+  await detail.waitFor({state:'hidden'})
+  assert.deepEqual(await businessSnapshot(page),original)
+  await button('لست امروز من').click()
+  await button('ثبت پیگیری',card('احمد')).click()
+  await page.getByLabel('نتیجهٔ پیگیری').selectOption('noAnswer')
+  await button('ذخیرهٔ پیگیری').click()
+  await stats('۲۰٬۰۰۰','۱','۲')
+  await card('احمد').getByText('جواب نداد').waitFor()
+  const after = await businessSnapshot(page)
+  assert.equal(after.customers[0].contacts[0].result,'noAnswer')
+  assert.equal(after.customers[0].balance,5000)
+  await button('انتقال باقی‌مانده‌ها به فردا').click()
+  await stats('۵٬۰۰۰','۱','۰')
+  await button('لست فردا').click()
+  await summary.getByText(/۱۵٬۷۰۰/).waitFor()
+  assert.equal(await page.getByRole('article').count(),3)
+  assert.deepEqual(await businessSnapshot(page),after)
+  await page.reload()
+  await open()
+  await button('لست امروز من').click()
+  await stats('۵٬۰۰۰','۱','۰')
+  await at('19:31') // Midnight passed in Kabul but not UTC.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await stats('۱۵٬۷۰۰','۰','۳')
+  await at('19:32')
+  await page.evaluate(async () => {
+    const {db} = await import('/src/db.ts')
+    const {addPayment} = await import('/src/lib/ops.ts')
+    const c = await db.customers.where('name').equals('کریم').first()
+    await addPayment({date:Date.now(),partyId:c.id,partyName:c.name,partyType:'customer',amount:c.balance})
+  })
+  await stats('۱۲٬۷۰۰','۱','۲')
+  await card('کریم').getByText('تصفیه شد').waitFor()
+  assert.equal(await button('پول گرفتیم',card('کریم')).count(),0)
+  await button('پیگیری خودکار').click()
+  await button(/^همه ·/).click()
+  assert.equal(await card('کریم').count(),0)
+  const checks = await page.evaluate(async () => {
+    const {db,accessFlags} = await import('/src/db.ts')
+    const {readPlan,editPlan} = await import('/src/lib/debtPlan.ts')
+    const {shopDay} = await import('/src/lib/paymentPromise.ts')
+    const c = await db.customers.where('name').equals('محمود').first()
+    const old = await readPlan(shopDay())
+    const refused = async plan => editPlan(plan,'today',[c],'remove').then(()=>false,()=>true)
+    const wrongDay = await refused({...old,date:old.date-86400000})
+    accessFlags.readOnly = true
+    const readOnly = await refused(old)
+    accessFlags.readOnly = false
+    await db.settings.put({key:'cachedProfile',value:{role:'owner',shop_id:'other',user_id:'other'}})
+    return [wrongDay,readOnly,(await readPlan(shopDay())).today.size,await refused(old)]
+  })
+  assert.deepEqual(checks,[true,true,0,true])
+  assert.deepEqual(errors,[])
+  console.log('PASS personal debt plans, region and multi-select, isolated balances, contacts, settlement, move, persistence, Kabul midnight and account isolation')
+} catch (error) {
+  console.error(errors,(await page.locator('body').innerText()).slice(-1200))
+  throw error
+} finally { await app.close() }
