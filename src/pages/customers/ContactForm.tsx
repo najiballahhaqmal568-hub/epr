@@ -20,9 +20,11 @@ export function ContactHistory({ customer }: { customer: Customer }) {
   </details>
 }
 
-export default function ContactForm({ customer, onClose }: { customer: Customer; onClose: () => void }) {
-  const [channel, setChannel] = useState<DebtContact['channel']>(customer.type === 'wholesale' ? 'visit' : 'call')
-  const [result, setResult] = useState<DebtContact['result'] | ''>('')
+export default function ContactForm({ customer, onClose, preset }: {
+  customer: Customer; onClose: () => void; preset?: 'promise' | 'noAnswer'
+}) {
+  const [channel, setChannel] = useState<DebtContact['channel']>(customer.type === 'wholesale' && preset !== 'noAnswer' ? 'visit' : 'call')
+  const [result, setResult] = useState<DebtContact['result'] | ''>(preset ?? '')
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
@@ -30,25 +32,28 @@ export default function ContactForm({ customer, onClose }: { customer: Customer;
   const promise = usePromiseDate('')
   const promised = result === 'promise'
   const value = promised && amount.trim() ? wholeAmount(amount) : undefined
-  return <Modal title={'ثبت پیگیری · ' + customer.name} onClose={onClose}>
+  return <Modal title={(preset ? results[preset] : 'ثبت پیگیری') + ' · ' + customer.name} onClose={onClose}>
     <p className="mb-3 text-sm">باقی قرض · {fmtMoney(customer.balance)}{customer.promiseDate && ' · وعدهٔ فعلی ' + promiseLabel(customer.promiseDate)}</p>
     <div className="segmented mb-3">{(Object.keys(channels) as DebtContact['channel'][]).map(k =>
       <button key={k} aria-pressed={channel === k} onClick={() => setChannel(k)}>{channels[k]}</button>)}</div>
-    <Field label="نتیجهٔ پیگیری">
+    {!preset && <Field label="نتیجهٔ پیگیری">
       <select className={inputCls} value={result} onChange={e => setResult(e.target.value as typeof result)}>
         <option value="">انتخاب کنید</option>
         {Object.entries(results).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select>
-    </Field>
+    </Field>}
     {promised && <>
       <PromiseDateField promise={promise} />
       <Field label="مبلغ وعده به افغانی (اختیاری)">
         <input className={inputCls} inputMode="numeric" value={amount} onChange={e => setAmount(e.target.value)} />
       </Field>
     </>}
-    <ContractDateField label="پیگیری بعدی" field={next.field} emptyLabel="طبق برنامه" />
-    <p className="mb-3 text-xs leading-6 text-slate-600">پیگیری بعدی برای یادآوری است. فقط با ثبت رسید، باقی قرض کم می‌شود.</p>
-    <Field label="یادداشت پیگیری"><textarea className={inputCls} rows={2} maxLength={400} value={note} onChange={e => setNote(e.target.value)} /></Field>
+    <details open={!preset} className="mb-3">
+      <summary className="min-h-11 cursor-pointer text-sm font-bold leading-10">پیگیری بعدی و یادداشت</summary>
+      <ContractDateField label="پیگیری بعدی" field={next.field} emptyLabel="طبق برنامه" />
+      <p className="mb-3 text-xs leading-6 text-slate-600">پیگیری بعدی برای یادآوری است. فقط با ثبت رسید، باقی قرض کم می‌شود.</p>
+      <Field label="یادداشت پیگیری"><textarea className={inputCls} rows={2} maxLength={400} value={note} onChange={e => setNote(e.target.value)} /></Field>
+    </details>
     {error && <p role="alert" className="mb-2 text-sm text-red-700">{error}</p>}
     <PrimaryBtn disabled={!result || next.invalid || (promised && (promise.invalid || !promise.value))}
       onClick={async () => {

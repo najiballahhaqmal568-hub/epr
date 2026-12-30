@@ -27,11 +27,50 @@ import CustomerGoodsReceiptEnable from './CustomerGoodsReceiptEnable'
 import CustomerGoodsReceiptModal from './CustomerGoodsReceiptModal'
 import CustomerGoodsReceiptDetail from './CustomerGoodsReceiptDetail'
 
+export function CustomerPaymentForm({ customer: c, onSaved }: { customer: Customer; onSaved: () => void }) {
+  const [payError, setPayError] = useState('')
+  const [amount, setAmount] = useState('')
+  const [payPage, setPayPage] = useState('')
+  return (
+    <div className="mb-4 rounded-xl border border-teal-200 p-3">
+      <Field label="مبلغ دریافتی">
+        <input className={inputCls} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      </Field>
+      <Field label="صفحهٔ دفتر (پول بابت کدام ورق گرفته شد)">
+        <input className={inputCls} value={payPage} onChange={(e) => setPayPage(e.target.value)} placeholder={c.bookPage?.trim() || 'مثلاً ۱۲'} />
+      </Field>
+      <PrimaryBtn
+        disabled={parseNum(amount) <= 0}
+        onClick={async () => {
+          setPayError('')
+          try {
+            const received = parseNum(amount)
+            const paymentId = await addPayment({
+              date: Date.now(),
+              partyType: 'customer',
+              partyId: c.id!,
+              partyName: c.name,
+              amount: received,
+              bookPage: payPage.trim() || c.bookPage?.trim()
+            })
+            offerUndo(`دریافت ${fmtMoney(received)} از ${c.name} ثبت شد`, () => deletePayment(paymentId))
+            onSaved()
+          } catch (e) {
+            setPayError(e instanceof Error ? e.message : String(e))
+          }
+        }}
+      >
+        ثبت دریافت
+      </PrimaryBtn>
+      {payError && <p role="alert" className="mt-2 text-sm text-red-700">{payError}</p>}
+    </div>
+  )
+}
+
 export function CustomerDetail({ customer, onClose, startPay = false }: { customer: Customer; onClose: () => void; startPay?: boolean }) {
   const [showContact, setShowContact] = useState<Customer>()
   const [showConsumption, setShowConsumption] = useState<Customer>()
   const [showPay, setShowPay] = useState(startPay)
-  const [payError, setPayError] = useState('')
   const [directUuid, setDirectUuid] = useState<string | null>(null)
   const [receiptUuid, setReceiptUuid] = useState<string | null>(null)
   const [receiptEntry, setReceiptEntry] = useState(false)
@@ -40,10 +79,8 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
   const [showStatement, setShowStatement] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
   const [showDebt, setShowDebt] = useState(false)
-  const [amount, setAmount] = useState('')
   const [debtStr, setDebtStr] = useState('')
   const [debtNote, setDebtNote] = useState('')
-  const [payPage, setPayPage] = useState('')
   const [debtPage, setDebtPage] = useState('')
   // سند اشتباهی که مالک می‌خواهد پاک کند — اول اثرش نشان داده می‌شود
   const [toDelete, setToDelete] = useState<
@@ -188,42 +225,7 @@ export function CustomerDetail({ customer, onClose, startPay = false }: { custom
         </div>
       )}
 
-      {showPay && (
-        <div className="mb-4 rounded-xl border border-teal-200 p-3">
-          <Field label="مبلغ دریافتی">
-            <input className={inputCls} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} />
-          </Field>
-          <Field label="صفحهٔ دفتر (پول بابت کدام ورق گرفته شد)">
-            <input className={inputCls} value={payPage} onChange={(e) => setPayPage(e.target.value)} placeholder={c.bookPage?.trim() || 'مثلاً ۱۲'} />
-          </Field>
-          <PrimaryBtn
-            disabled={parseNum(amount) <= 0}
-            onClick={async () => {
-              setPayError('')
-              try {
-                const received = parseNum(amount)
-                const paymentId = await addPayment({
-                  date: Date.now(),
-                  partyType: 'customer',
-                  partyId: c.id!,
-                  partyName: c.name,
-                  amount: received,
-                  bookPage: payPage.trim() || c.bookPage?.trim()
-                })
-                offerUndo(`دریافت ${fmtMoney(received)} از ${c.name} ثبت شد`, () => deletePayment(paymentId))
-                setAmount('')
-                setPayPage('')
-                setShowPay(false)
-              } catch (e) {
-                setPayError(e instanceof Error ? e.message : String(e))
-              }
-            }}
-          >
-            ثبت دریافت
-          </PrimaryBtn>
-          {payError && <p role="alert" className="mt-2 text-sm text-red-700">{payError}</p>}
-        </div>
-      )}
+      {showPay && <CustomerPaymentForm customer={c} onSaved={() => setShowPay(false)} />}
 
       <div className="mb-2 flex items-baseline justify-between border-t border-slate-100 pt-3">
         <p className="font-bold text-slate-800">دفتر حساب</p>

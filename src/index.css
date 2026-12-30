@@ -762,3 +762,25 @@ input[type='number'] {
 }
 button.explain-row { width: 100%; text-align: start; align-items: center; }
 button.explain-row .explain-amount::after { content: ' ‹'; color: var(--action); }
+
+/* The daily collection list keeps the name, balance and next action on one line. */
+.daily-total { background: var(--action-tint); border-radius: var(--radius-control); padding: 14px 16px; margin-bottom: 12px; }
+.daily-total strong { font-size: 1.125rem; color: var(--action); }
+.daily-total p { font-size: .875rem; margin-top: 4px; }
+.daily-track { height: 5px; margin-top: 10px; overflow: hidden; border-radius: 4px; background: var(--surface); }
+.daily-track > div { height: 100%; background: var(--action-fill); border-radius: inherit; }
+.daily-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.daily-tools .segmented button { padding-inline: 4px; min-height: 40px; }
+.daily-tools .primary-button, .daily-links button, .daily-next, .daily-done {
+  display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px;
+  color: var(--action); font-weight: 700; font-size: .875rem;
+}
+.daily-tools .primary-button { color: white; padding: 6px; }
+.daily-links { display: flex; align-items: center; justify-content: space-between; margin: 4px 0; }
+.daily-links svg, .daily-done svg, .daily-tools svg { width: 18px; height: 18px; }
+.daily-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border-subtle); }
+.daily-row > button:first-child { min-height: 44px; overflow-wrap: anywhere; }
+.daily-row small { font-weight: 400; font-size: .78rem; color: var(--text-secondary); }
+.daily-row strong { flex: 0 0 32%; text-align: center; font-size: .9rem; overflow-wrap: anywhere; }
+.daily-next, .daily-done { flex: 0 0 4.75rem; font-size: .8rem; border-radius: 12px; background: var(--action-tint); }
+.daily-done { color: var(--success); background: var(--surface-grouped); }
