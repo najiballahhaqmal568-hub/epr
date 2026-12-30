@@ -12,13 +12,14 @@ export default function MoneyMap({ worth, isStaff, onOpen }: {
 }) {
   const rows = worth && [
     ['cash', 'موجودی صندوق', worth.cash, 'wallet', 'bg-teal-50 text-teal-700'],
-    ['receivables', 'طلب از مشتریان', worth.receivables, 'accounts', 'bg-blue-50 text-blue-700'],
+    ['receivables', !isStaff && worth.supplierCredits ? 'طلب و پیش‌پرداخت ما' : 'طلب از مشتریان', worth.receivables + (isStaff ? 0 : worth.supplierCredits), 'accounts', 'bg-blue-50 text-blue-700'],
     ['payables', 'قرض ما به دیگران', worth.payables + worth.loans + worth.unpaidLanding + worth.customerCredits, 'coins', 'bg-orange-50 text-orange-800'],
-    ['stock', isStaff ? 'موجودی گدام' : 'ارزش اجناس گدام', isStaff ? worth.pairs : worth.stock, 'stock', 'bg-lime-100 text-lime-900']
+    isStaff ? ['stock', 'موجودی گدام', worth.pairs, 'stock', 'bg-lime-100 text-lime-900'] as const
+      : ['assets', 'دارایی خالص تجارت', worth.assets, 'chart', 'bg-lime-100 text-lime-900'] as const
   ] as const
   return (
     <section aria-label="وضعیت تجارت" className="mb-4">
-      <h2 className="mb-2 text-lg font-bold text-slate-800">وضعیت تجارت</h2>
+      <h2 className="sr-only">وضعیت تجارت</h2>
       <div className="surface divide-y divide-[var(--border-subtle)] px-3 py-1">
         {!rows && <Skeleton rows={4} label="در حال خواندن حساب‌ها…" />}
         {rows?.map(([kind, label, amount, icon, tint]) => {

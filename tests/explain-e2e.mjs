@@ -59,6 +59,7 @@ try {
     ['ارزش اجناس گدام', 'موجودی گدام از کجا آمد', /کوهستان[\s\S]*۱۸ جوړه[\s\S]*بامیان[\s\S]*۳ جوړه/],
     ['قرض ما به دیگران', 'قرض ما از کجا آمد', /۳۷٬۶۰۰ ؋[\s\S]*۷٬۰۰۰ ؋[\s\S]*قرض از اشخاص · ۳۰٬۰۰۰ ؋[\s\S]*حاجی[\s\S]*۴۰۰ ؋[\s\S]*۲۰۰ ؋/]
   ]) {
+    if (tileLabel === 'ارزش اجناس گدام') await page.getByRole('button', { name: /^دارایی خالص تجارت/ }).click()
     const tile = page.getByRole('button').filter({ hasText: tileLabel }).last()
     // the amount is the last number in the tile (a count such as «۱ مشتری» may sit under the name)
     const tileNumber = digits(((await tile.innerText()).replace(tileLabel, '').match(/[۰-۹٬]+/g) ?? []).at(-1) ?? '')
@@ -72,9 +73,11 @@ try {
     await page.screenshot({ path: `${shots}/${['receivables', 'cash', 'stock', 'payables'][['طلب از مشتریان', 'موجودی صندوق', 'ارزش اجناس گدام', 'قرض ما به دیگران'].indexOf(tileLabel)]}-390.png`, fullPage: true })
     await page.keyboard.press('Escape')
     await sheet.waitFor({ state: 'detached' })
+    if (tileLabel === 'ارزش اجناس گدام') await page.keyboard.press('Escape')
   }
 
   // 3) The action button still reaches the full page.
+  await page.getByRole('button', { name: /^دارایی خالص تجارت/ }).click()
   await page.getByRole('button').filter({ hasText: 'ارزش اجناس گدام' }).last().click()
   await page.getByRole('button', { name: 'دیدن گدام' }).click()
   await page.getByRole('heading', { name: 'گدام و خرید' }).waitFor()

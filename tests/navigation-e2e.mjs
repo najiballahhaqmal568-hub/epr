@@ -55,7 +55,7 @@ try {
   await page.locator('.sync-status').click()
   await heading('همگام‌سازی و حساب کاربری'); await active('بیشتر')
   await page.goBack(); await heading('خانه'); await active('خانه')
-  assert.equal(await page.getByRole('button', { name: /ارزش اجناس گدام/ }).count(), 1)
+  assert.equal(await page.getByRole('button', { name: /دارایی خالص تجارت/ }).count(), 1)
   assert.deepEqual(await businessSnapshot(page), before, 'navigation never changes business records')
   const artifacts = fileURLToPath(new URL('../.superpowers/sdd/plan/task-2-screenshots/', import.meta.url))
   await mkdir(artifacts, { recursive: true })

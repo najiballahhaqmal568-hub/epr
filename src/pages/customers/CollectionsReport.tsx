@@ -1,3 +1,4 @@
+import { AmountLink } from '../../components/AmountDetails'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, type Customer } from '../../db'
@@ -34,6 +35,8 @@ function CollectionsBody({ customerId }: { customerId?: number }) {
   const [selectedMonth, setMonth] = useState<number>()
   if (!report) return <Skeleton label="در حال خواندن رسیدها…" />
   const { all, debt, pending, todayTotal, current, currentYear, years, monthAt } = report
+  const receiptLines = (since = 0) => report.receipts().filter(p => p.date >= since)
+    .map(p => ({ label: p.partyName, date: p.date, amount: p.amount, note: p.goodsReceipt ? 'کفش' : 'پول نقد' }))
   const year = selectedYear && years.has(selectedYear) ? selectedYear : currentYear
   const annual = years.get(year)!
   const months = AF_MONTHS.map((name, i) => {
@@ -45,14 +48,14 @@ function CollectionsBody({ customerId }: { customerId?: number }) {
     <section className="surface mb-4 overflow-hidden">
       <div className="bg-[var(--action-tint)] p-4">
         <h3>{customerId === undefined ? 'جمله رسید پرچون و عمده' : 'جمله رسید این مشتری'} از آغاز تا امروز</h3>
-        <p className="my-1 text-2xl font-bold text-[var(--action)]">{fmtMoney(all.total)}</p>
+        <p className="my-1 text-2xl font-bold text-[var(--action)]"><AmountLink title="جمله رسید" value={all.total} lines={() => receiptLines()} /></p>
         <Split totals={all} />
       </div>
       <dl className="grid grid-cols-2 gap-3 p-4">
-        <div><dt>رسید امروز</dt><dd className="font-bold">{fmtMoney(todayTotal)}</dd></div>
-        <div><dt>باقی قرض فعلی</dt><dd className="font-bold text-red-700">{fmtMoney(debt)}</dd></div>
-        <div><dt>این ماه تا امروز</dt><dd className="font-bold">{fmtMoney(monthAt(current).total)}</dd></div>
-        <div><dt>تمام ماه گذشته</dt><dd className="font-bold">{fmtMoney(monthAt(current - 1).total)}</dd></div>
+        <div><dt>رسید امروز</dt><dd className="font-bold"><AmountLink title="رسید امروز" value={todayTotal} lines={() => receiptLines(today)} /></dd></div>
+        <div><dt>باقی قرض فعلی</dt><dd className="font-bold text-red-700"><AmountLink title="باقی قرض فعلی" value={debt} lines={() => report.debtors.map(c => ({ label: c.name, note: c.phone, amount: c.balance }))} /></dd></div>
+        <div><dt>این ماه تا امروز</dt><dd className="font-bold"><button className="amount-link" onClick={() => setMonth(current)}>{fmtMoney(monthAt(current).total)}</button></dd></div>
+        <div><dt>تمام ماه گذشته</dt><dd className="font-bold"><button className="amount-link" onClick={() => setMonth(current - 1)}>{fmtMoney(monthAt(current - 1).total)}</button></dd></div>
       </dl>
       <div className="border-t border-[var(--border-subtle)] px-4 py-2">
         <Comparison report={report} month={current} />

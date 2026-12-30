@@ -69,21 +69,30 @@ export function CreditorDetail({ creditor, onClose }: { creditor: Supplier; onCl
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
 
-  const live = useLiveQuery(() => db.suppliers.get(creditor.id!), [creditor.id])
-  const payments = useLiveQuery(
-    () => db.payments.filter((p) => !p.deleted && p.partyType === 'supplier' && p.partyId === creditor.id && Boolean(p.expenseCreditorSettlement)).reverse().sortBy('date'),
-    [creditor.id]
-  )
-  const expenses = useLiveQuery(
-    () => db.expenses.filter((e) => !e.deleted && e.creditorId === creditor.id && (e.creditAmount ?? 0) > 0).reverse().sortBy('date'),
-    [creditor.id]
-  )
-  const offsets = useLiveQuery(() => creditor.fixedContract
-    ? db.payments.filter(p => !p.deleted && !!p.rentOffset && p.contractSupplierId === creditor.id).toArray()
-    : [], [creditor.id])
-  const transfers = useLiveQuery(() => creditor.fixedContract
-    ? db.expenses.filter(e => !e.deleted && e.contractSupplierId === creditor.id && !!e.contractTransfer).toArray()
-    : [], [creditor.id])
+  // A settlement changes the balance and one or more source rows together.
+  // Keep them in one read snapshot so a payment cannot appear in just the total.
+  const ledger = useLiveQuery(() => db.transaction('r', db.suppliers, db.payments, db.expenses, async () => {
+    const id = creditor.id!
+    const [live, paymentRows, expenseRows] = await Promise.all([
+      db.suppliers.get(id),
+      db.payments.filter(p => !p.deleted && (
+        (p.partyType === 'supplier' && p.partyId === id && !!p.expenseCreditorSettlement) ||
+        (p.contractSupplierId === id && !!p.rentOffset)
+      )).reverse().sortBy('date'),
+      db.expenses.filter(e => !e.deleted && (
+        (e.creditorId === id && (e.creditAmount ?? 0) > 0) ||
+        (e.contractSupplierId === id && !!e.contractTransfer)
+      )).reverse().sortBy('date')
+    ])
+    return {
+      live,
+      payments: paymentRows.filter(p => !p.rentOffset),
+      offsets: paymentRows.filter(p => !!p.rentOffset),
+      expenses: expenseRows.filter(e => e.creditorId === id && (e.creditAmount ?? 0) > 0),
+      transfers: expenseRows.filter(e => e.contractSupplierId === id && !!e.contractTransfer)
+    }
+  }), [creditor.id])
+  const { live, payments, offsets, expenses, transfers } = ledger ?? {}
   const deliveries = useLiveQuery(async () => {
     if (!creditor.fixedContract) return new Map<string, string>()
     const groups = new Set(transfers?.map(e => e.contractTransfer?.groupUuid))

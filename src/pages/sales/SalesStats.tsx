@@ -1,7 +1,8 @@
+import { AmountLink, saleLines } from '../../components/AmountDetails'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db'
-import { summarizeSales } from '../../lib/salesFigures'
+import { saleCashReceived, saleCustomerCredit, summarizeSales } from '../../lib/salesFigures'
 import { fmtNum, fmtMoney } from '../../lib/format'
 import { Card } from '../../components/ui'
 import { STATS_PERIODS, periodBounds, periodLabel, type StatsPeriod } from '../../lib/period'
@@ -80,11 +81,11 @@ export function SalesStats({ isStaff }: { isStaff?: boolean }) {
 
       <div className="surface party-balance mb-3">
         <p className="text-sm text-slate-500">مجموع فروش {periodLabel(period)}</p>
-        <p className="party-balance-amount inventory-money">{fmtMoney(total)}</p>
+        <p className="party-balance-amount inventory-money"><AmountLink title="مجموع فروش" value={total} lines={() => saleLines(confirmedSales ?? [])} /></p>
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
-          <span>نقد فروش عادی: {fmtMoney(cash)}</span>
-          {credit > 0 && <span>قرض فروش عادی: {fmtMoney(credit)}</span>}
-          {directTotal > 0 && <span>فروش مستقیم: {fmtMoney(directTotal)}</span>}
+          <span>نقد فروش عادی: <AmountLink title="نقد فروش عادی" value={cash} lines={() => saleLines(confirmedSales ?? [], saleCashReceived)} /></span>
+          {credit > 0 && <span>قرض فروش عادی: <AmountLink title="قرض فروش عادی" value={credit} lines={() => saleLines(confirmedSales ?? [], saleCustomerCredit)} /></span>}
+          {directTotal > 0 && <span>فروش مستقیم: <AmountLink title="فروش مستقیم" value={directTotal} lines={() => saleLines((confirmedSales ?? []).filter(s => s.directTrade))} /></span>}
           <span>{fmtNum(confirmedSales?.length ?? 0)} فروش</span>
           <span>{fmtNum(pairs)} جوړه</span>
         </div>

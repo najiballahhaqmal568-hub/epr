@@ -1,3 +1,4 @@
+import { AmountLink, expenseLines, type AmountLine } from '../../components/AmountDetails'
 import { useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { PrimaryBtn } from '../../components/ui'
@@ -30,16 +31,27 @@ export function RentBreakdown({ rent, paid }: { rent: RentHistory; paid: number 
   const expenses = transfers.reduce((sum, e) => sum + e.amount, 0)
   // Only a shoe delivery can leave surplus credit with the landlord.
   const goods = Math.min(amounts.goods, Math.max(0, contract.total - amounts.cash - debts - expenses))
+  const direct = (method: 'cash' | 'goods'): AmountLine[] => {
+    const lines: AmountLine[] = payments.filter(p => paymentMethod(p) === method).map(p => ({
+      label: p.expenseCreditorSettlement === 'opening' ? 'پیش از اپ' : p.partyName,
+      date: p.openingDateUnknown ? undefined : p.date, amount: p.amount, note: p.note
+    }))
+    if (method === 'goods' && goods < amounts.goods)
+      lines.push({ label: 'طلب مازاد از شخص', amount: goods - amounts.goods })
+    return lines
+  }
   const rows = [
-    ['پول نقد مستقیم', amounts.cash], ['کفش مستقیم', goods],
-    ['انتقال از قرض‌ها', debts], ['انتقال از مصارف', expenses]
+    ['پول نقد مستقیم', amounts.cash, () => direct('cash')],
+    ['کفش مستقیم', goods, () => direct('goods')],
+    ['انتقال از قرض‌ها', debts, () => offsets.map(p => ({ label: p.partyName, date: p.date, amount: Math.abs(p.amount), note: p.note }))],
+    ['انتقال از مصارف', expenses, () => expenseLines(transfers)]
   ] as const
   return <dl aria-label="تفصیل پرداخت کرایه" className="my-2 rounded-lg bg-[var(--surface)] px-3 py-2 text-sm">
-    {rows.map(([label, value]) => <div key={label} className="flex flex-wrap justify-between gap-x-2 py-0.5">
-      <dt>{label}</dt><dd className="font-bold">{fmtMoney(value)}</dd>
+    {rows.map(([label, value, lines]) => <div key={label} className="flex flex-wrap justify-between gap-x-2 py-0.5">
+      <dt>{label}</dt><dd className="font-bold"><AmountLink title={label} value={value} lines={lines} /></dd>
     </div>)}
     <div className="mt-1 flex flex-wrap justify-between gap-x-1 border-t border-teal-200 pt-1 font-bold">
-      <dt>پرداخت بابت قرارداد</dt><dd>{fmtMoney(paid)}</dd>
+      <dt>پرداخت بابت قرارداد</dt><dd><AmountLink title="پرداخت بابت قرارداد" value={paid} lines={() => rows.map(([label, amount]) => ({ label, amount }))} /></dd>
     </div>
   </dl>
 }

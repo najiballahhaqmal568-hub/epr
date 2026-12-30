@@ -1,3 +1,4 @@
+import { expenseLines, profitLines, saleLines } from '../components/AmountDetails'
 import { readInventorySales } from '../lib/inventorySales'
 import InventorySalesReview from './inventory/InventorySalesReview'
 import CollectionsReport from './customers/CollectionsReport'
@@ -6,13 +7,13 @@ import { useAccountingDay } from '../lib/useAccountingDay'
 import { useState } from 'react'
 import { productProfits, profitSummary } from '../lib/profit'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Variant } from '../db'
-import { summarizeSales } from '../lib/salesFigures'
+import { db, type Variant, type Payment, type Purchase, type Sale } from '../db'
+import { saleCashReceived, summarizeSales } from '../lib/salesFigures'
 import { fmtNum, fmtMoney, startOfDay, startOfMonth, startOfYear, toDateInput, fromDateInput } from '../lib/format'
 import { inputCls, Card, Skeleton } from '../components/ui'
 import DirectTradeWarning, { useDirectTradeReview } from '../components/DirectTradeWarning'
 import { commercialPurchaseLines, commercialSaleLines } from '../lib/commercialLines'
-import { customerGoodsReceiptSettlements, ordinaryCustomerCollections } from '../lib/directTradeReports'
+import { customerGoodsReceiptSettlements, ordinaryCustomerCollections, isCustomerCashReceipt, isCustomerGoodsReceipt } from '../lib/directTradeReports'
 import CustomerGoodsReceiptWarning, { useCustomerGoodsReceiptReview } from '../components/CustomerGoodsReceiptWarning'
 import Row from './reports/Row'
 import ReportStory from './reports/ReportStory'
@@ -105,13 +106,12 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
     readyTradeUuids: directReview.readyTradeUuids, readyReceiptUuids: receiptReview.readyReceiptUuids })
   const { grossProfit } = profit
   // زیان فروش زیر قیمت: خطوطی که قیمت فروش‌شان از قیمت خرید کمتر بوده
-  const belowCostLoss =
-    confirmedSales?.reduce(
-      (sum, sale) =>
-        sum +
-        commercialSaleLines(sale).reduce((s, l) => s + Math.max(0, (costOf(l) - l.unitPrice) * l.qty), 0),
-      0
-    ) ?? 0
+  const lossOf = (sale: Sale) => commercialSaleLines(sale).reduce(
+    (sum, l) => sum + Math.max(0, (costOf(l) - l.unitPrice) * l.qty), 0)
+  const belowCostLoss = confirmedSales?.reduce((sum, sale) => sum + lossOf(sale), 0) ?? 0
+  const paymentLines = (match: (p: Payment) => boolean) => (payments ?? []).filter(match)
+    .map(p => ({ label: p.partyName, date: p.date, amount: p.amount, note: p.note }))
+  const purchaseLines = (rows: Purchase[]) => rows.map(p => ({ label: p.supplierName, amount: p.total, date: p.date }))
   const purchasesTotal = confirmedPurchases?.reduce((s, x) => s + x.total, 0) ?? 0
   const { businessExpenses } = profit
   const otherSpending = expenses?.filter((e) => e.type !== 'business').reduce((s, e) => s + e.amount, 0) ?? 0
@@ -140,7 +140,13 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
   )
   const topProducts = [...soldBy.entries()].sort((a, b) => b[1].qty - a[1].qty).slice(0, 8)
   const topProfitProduct = [...soldBy.entries()].sort((a, b) => b[1].profit - a[1].profit)[0]
-  const productRows = productProfits({ sales: (sales ?? []).filter((s) => kind === 'all' || s.saleType === kind), variants: variants ?? [], readyTradeUuids: directReview.readyTradeUuids, readyReceiptUuids: receiptReview.readyReceiptUuids })
+  const productInput = { sales: (sales ?? []).filter((s) => kind === 'all' || s.saleType === kind), variants: variants ?? [],
+    readyTradeUuids: directReview.readyTradeUuids, readyReceiptUuids: receiptReview.readyReceiptUuids }
+  const productRows = productProfits(productInput)
+  const productLines = (row: typeof productRows[number]) => [
+    { label: 'فروش پس از تخفیف', amount: row.revenue },
+    { label: 'قیمت خرید اجناس فروخته‌شده', amount: row.profit - row.revenue }
+  ]
 
   // خرید از هر تأمین‌کننده در دوره
   const bySupplier = new Map<string, { total: number; pairs: number; count: number }>()
@@ -219,10 +225,10 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
       {productRows.length > 0 && <section aria-label="مفاد هر جنس" className="surface mb-4 p-4">
         <p className="mb-1 font-bold text-slate-800">مفاد هر جنس{kind === 'all' ? '' : ` · ${kind === 'retail' ? 'پرچون' : 'عمده'}`}</p>
         <p className="mb-3 text-xs text-slate-500">کدام جنس بیشتر پول می‌آورد و کدام کمتر (پس از تخفیف).</p>
-        {productRows.slice(0, 5).map(row => <Row key={row.name} label={row.name} value={fmtMoney(row.profit)} sub={`${fmtNum(row.qty)} جوړه · مفاد ${fmtNum(row.margin)}٪`} teal={row.profit > 0} red={row.profit < 0} />)}
+        {productRows.slice(0, 5).map(row => <Row key={row.name} label={row.name} value={row.profit} lines={() => productLines(row)} sub={`${fmtNum(row.qty)} جوړه · مفاد ${fmtNum(row.margin)}٪`} teal={row.profit > 0} red={row.profit < 0} />)}
         {productRows.length > 5 && <>
           <p className="mb-1 mt-3 text-xs font-bold text-slate-500">کم‌مفادترین</p>
-          {productRows.slice(Math.max(5, productRows.length - 3)).map(row => <Row key={row.name} label={row.name} value={fmtMoney(row.profit)} sub={`${fmtNum(row.qty)} جوړه · مفاد ${fmtNum(row.margin)}٪`} red={row.profit < 0} />)}
+          {productRows.slice(Math.max(5, productRows.length - 3)).map(row => <Row key={row.name} label={row.name} value={row.profit} lines={() => productLines(row)} sub={`${fmtNum(row.qty)} جوړه · مفاد ${fmtNum(row.margin)}٪`} red={row.profit < 0} />)}
         </>}
         {productRows.some(row => row.profit < 0) && <p className="mt-2 text-xs font-bold text-red-700">جنس سرخ زیر قیمت خرید فروخته شده است.</p>}
       </section>}
@@ -236,23 +242,23 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
         <>
           <Card>
             <p className="mb-2 font-bold text-slate-700">خلاصهٔ مالی کامل</p>
-            <Row label="فروش" value={fmtMoney(salesTotal)} sub={`${fmtNum(confirmedSales?.length ?? 0)} فروش · ${fmtNum(pairsSold)} جوړه`} />
-            <Row label="نقد دریافتی از فروش" value={fmtMoney(salesCash)} />
-            <Row label="وصول قرض مشتریان" value={fmtMoney(collected)} />
-            <Row label="تصفیهٔ طلب با جنس (غیرنقدی)" value={fmtMoney(goodsSettled)} />
-            <Row label="رسید نقدی معاملهٔ مستقیم" value={fmtMoney(directReceipts)} />
-            <Row label="پرداخت مستقیم مشتری به فروشنده — بدون صندوق" value={fmtMoney(directToSupplier)} />
-            <Row label="خرید جنس" value={fmtMoney(purchasesTotal)} red />
-            <Row label="مصارف تجارت" value={fmtMoney(businessExpenses)} red />
-            <Row label="مرجوعی مشتریان" value={fmtMoney(returnsTotal)} red />
-            {belowCostLoss > 0 && <Row label="زیان فروش زیر قیمت" value={fmtMoney(belowCostLoss)} red />}
-            <Row label="مفاد ناخالص" value={fmtMoney(grossProfit)} bold />
-            <Row label="مفاد خالص" value={fmtMoney(netProfit)} bold teal={netProfit >= 0} red={netProfit < 0} />
-            {otherSpending > 0 && <Row label="خانه/شخصی/برداشت (خارج از مفاد)" value={fmtMoney(otherSpending)} />}
+            <Row label="فروش" value={salesTotal} lines={() => saleLines(confirmedSales ?? [])} sub={`${fmtNum(confirmedSales?.length ?? 0)} فروش · ${fmtNum(pairsSold)} جوړه`} />
+            <Row label="نقد دریافتی از فروش" value={salesCash} lines={() => saleLines(confirmedSales ?? [], saleCashReceived)} />
+            <Row label="وصول قرض مشتریان" value={collected} lines={() => paymentLines(isCustomerCashReceipt)} />
+            <Row label="تصفیهٔ طلب با جنس (غیرنقدی)" value={goodsSettled} lines={() => paymentLines(p => isCustomerGoodsReceipt(p, receiptReview.readyReceiptUuids))} />
+            <Row label="رسید نقدی معاملهٔ مستقیم" value={directReceipts} lines={() => paymentLines(p => p.directPayment?.route === 'customerCash')} />
+            <Row label="پرداخت مستقیم مشتری به فروشنده — بدون صندوق" value={directToSupplier} lines={() => paymentLines(p => p.directPayment?.route === 'customerToSupplier')} />
+            <Row label="خرید جنس" value={purchasesTotal} lines={() => purchaseLines(confirmedPurchases ?? [])} red />
+            <Row label="مصارف تجارت" value={businessExpenses} lines={() => expenseLines((expenses ?? []).filter(e => e.type === 'business' && !e.contractTransfer))} red />
+            <Row label="مرجوعی مشتریان" value={returnsTotal} lines={() => (returns ?? []).filter(r => r.kind === 'customer').map(r => ({ label: r.partyName, amount: r.amount, date: r.date }))} red />
+            {belowCostLoss > 0 && <Row label="زیان فروش زیر قیمت" value={belowCostLoss} lines={() => saleLines(confirmedSales ?? [], lossOf)} red />}
+            <Row label="مفاد ناخالص" value={grossProfit} lines={() => profitLines(profit, false)} bold />
+            <Row label="مفاد خالص" value={netProfit} lines={() => profitLines(profit, true)} bold teal={netProfit >= 0} red={netProfit < 0} />
+            {otherSpending > 0 && <Row label="خانه/شخصی/برداشت (خارج از مفاد)" value={otherSpending} lines={() => expenseLines((expenses ?? []).filter(e => e.type !== 'business'))} />}
           </Card>
 
           <PartnersCard />
-          {catRows.length > 0 && <Card><p className="mb-2 font-bold text-slate-700">مصارف به تفکیک کتگوری</p>{catRows.map(([name, amount]) => <Row key={name} label={name} value={fmtMoney(amount)} />)}</Card>}
+          {catRows.length > 0 && <Card><p className="mb-2 font-bold text-slate-700">مصارف به تفکیک کتگوری</p>{catRows.map(([name, amount]) => <Row key={name} label={name} value={amount} lines={() => expenseLines((expenses ?? []).filter(e => e.type === 'business' && e.categoryName === name))} />)}</Card>}
           <PeriodCompareCard label="دورهٔ قبلی" now={confirmedSales ?? []} before={(prevSales ?? []).filter(s => (!s.directTrade || directReview.readyTradeUuids.has(s.directTrade.uuid)) && (!s.goodsReceiptChild || receiptReview.readyReceiptUuids.has(s.goodsReceiptChild.receiptUuid)))} returnsNow={returns ?? []} />
           <RetailWholesaleCard sales={confirmedSales ?? []} returns={returns ?? []} />
           <ModelsCard sales={confirmedSales ?? []} />
@@ -262,7 +268,7 @@ export default function Reports({ onBack, initialPeriod = 'month' }: { onBack: (
           <Card>
             <p className="mb-2 font-bold text-slate-700">خرید از تأمین‌کنندگان در دوره</p>
             {supplierRows.length === 0 && <p className="text-sm text-slate-400">خریدی در این دوره نیست.</p>}
-            {supplierRows.map(([name, data]) => <Row key={name} label={name} value={fmtMoney(data.total)} sub={`${fmtNum(data.count)} خرید · ${fmtNum(data.pairs)} جوړه`} />)}
+            {supplierRows.map(([name, data]) => <Row key={name} label={name} value={data.total} lines={() => purchaseLines((confirmedPurchases ?? []).filter(p => p.supplierName === name))} sub={`${fmtNum(data.count)} خرید · ${fmtNum(data.pairs)} جوړه`} />)}
           </Card>
 
           {sizeRows.length > 0 && <Card><p className="mb-2 font-bold text-slate-700">پرفروش‌ترین سایزها</p>{sizeRows.map(([size, qty]) => <Row key={size} label={`سایز ${size}`} value={`${fmtNum(qty)} جوړه`} />)}</Card>}

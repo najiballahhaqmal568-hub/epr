@@ -1,3 +1,4 @@
+import { AmountLink } from '../../components/AmountDetails'
 import type { Sale } from '../../db'
 import { Modal } from '../../components/ui'
 import { commercialSaleLines } from '../../lib/commercialLines'
@@ -57,8 +58,9 @@ function ProfitDetails({ summary, view }: { summary: ProfitSummary; view: TodayV
 
 const titles = { gross: 'مفاد فروش پیش از مصارف', costs: 'مصارف تجارت با کرایه', net: 'حساب امروز قدم‌به‌قدم' }
 
-export default function TodaySalesModal({ sales, summary, view, onClose, goTo }: {
+export default function TodaySalesModal({ sales, summary, view, onClose, goTo, onOpen }: {
   sales: Sale[]
+  onOpen: (view: TodayView) => void
   summary?: ProfitSummary
   view: TodayView
   onClose: () => void
@@ -67,6 +69,10 @@ export default function TodaySalesModal({ sales, summary, view, onClose, goTo }:
   if (view !== 'sales' && summary) {
     return <Modal title={titles[view]} onClose={onClose}>
       <ProfitDetails summary={summary} view={view} />
+      {view === 'net' && <div className="grid grid-cols-2 gap-2 text-sm font-bold text-[var(--action)]">
+        <button className="surface p-3" onClick={() => onOpen('gross')}>مفاد فروش ‹</button>
+        <button className="surface p-3" onClick={() => onOpen('costs')}>مصارف با کرایه ‹</button>
+      </div>}
       {view === 'costs' && <button className="primary-button mt-2" onClick={() => { onClose(); goTo('expenses') }}>دیدن مصارف</button>}
     </Modal>
   }
@@ -87,7 +93,10 @@ export default function TodaySalesModal({ sales, summary, view, onClose, goTo }:
         const credit = saleCustomerCredit(sale)
         return <div key={sale.id} className="explain-row">
           <span className="min-w-0">{sale.customerName || 'مشتری نقدی'}<small>{fmtDate(sale.date)} · {commercialSaleLines(sale).map(l => `${l.productName} ×${fmtNum(l.qty)}`).join('، ')}</small></span>
-          <span className="explain-amount">{fmtMoney(sale.total)}{sale.directTrade ? <small>فروش مستقیم</small> : credit > 0 ? <small className="text-red-700">قرض {fmtMoney(credit)}</small> : saleSettledByAccount(sale) > 0 ? <small>تصفیه با کفش</small> : <small>نقد</small>}</span>
+          <span className="explain-amount"><AmountLink title={sale.customerName || 'فروش نقدی'} value={sale.total} lines={() => [
+            ...commercialSaleLines(sale).map(l => ({ label: l.productName, amount: l.unitPrice * l.qty, note: fmtNum(l.qty) + ' جوره × ' + fmtMoney(l.unitPrice) })),
+            ...(sale.discount ? [{ label: 'تخفیف', amount: -sale.discount }] : [])
+          ]} />{sale.directTrade ? <small>فروش مستقیم</small> : credit > 0 ? <small className="text-red-700">قرض {fmtMoney(credit)}</small> : saleSettledByAccount(sale) > 0 ? <small>تصفیه با کفش</small> : <small>نقد</small>}</span>
         </div>
       })}
     </div>}

@@ -25,8 +25,8 @@ export function summarizeCollections(payments: Payment[], customers: Customer[],
   const years = new Map<number, ReceiptTotals>([[y, empty()]])
   const all = empty()
   let todayTotal = 0, pending = 0
-  const debt = customers.reduce((sum, c) => sum + (!c.deleted && (customerId === undefined || c.id === customerId)
-    ? Math.max(0, c.balance) : 0), 0)
+  const debtors = customers.filter(c => !c.deleted && (customerId === undefined || c.id === customerId) && c.balance > 0)
+  const debt = debtors.reduce((sum, c) => sum + c.balance, 0)
 
   for (const p of payments) {
     if (p.partyType !== 'customer' || p.deleted || (customerId !== undefined && p.partyId !== customerId) ||
@@ -52,7 +52,8 @@ export function summarizeCollections(payments: Payment[], customers: Customer[],
   for (let year = firstYear + 1; year < y; year++) if (!years.has(year)) years.set(year, empty())
   for (const bucket of months.values()) bucket.payments.sort((a, b) => b.date - a.date || (b.id ?? 0) - (a.id ?? 0))
   const monthAt = (key: number): ReceiptMonth => months.get(key) ?? { ...empty(), payments: [] }
-  return { all, debt, pending, todayTotal, current, currentYear: y, years, monthAt }
+  const receipts = () => [...months.values()].flatMap(m => m.payments).sort((a, b) => b.date - a.date)
+  return { all, debt, debtors, receipts, pending, todayTotal, current, currentYear: y, years, monthAt }
 }
 
 export function readCollections(today: number, customerId?: number) {

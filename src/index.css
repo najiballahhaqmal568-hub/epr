@@ -645,15 +645,6 @@ input[type='number'] {
 .today-hero { container-type: inline-size; box-shadow: 0 6px 14px rgb(var(--shadow-color) / 6%); }
 .today-hero :focus-visible { outline-color: #fff; }
 .today-total { display: block; font-size: 2rem; font-size: min(10cqi, 2.35rem); line-height: 1.45; }
-.today-metrics { position: relative; display: flex; flex-wrap: wrap; gap: 10px 0; margin-top: 11px; padding-top: 12px; border-top: 1px solid #ffffff38; }
-.today-metrics button { flex: 1 1 auto; min-width: min-content; max-width: 100%; padding-inline: 6px; font-size: .8125rem; }
-.today-metrics button + button { border-inline-start: 1px solid #ffffff38; }
-.today-metrics strong { display: block; margin-top: 4px; font-size: 1.125rem; }
-@container (max-width: 18rem) {
-  .today-metrics { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .today-metrics button { min-width: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; padding: 0; }
-  .today-metrics button + button { border-inline-start: 0; }
-}
 .report-hero { position: relative; overflow: hidden; border-radius: var(--radius-surface); padding: 16px 18px; display: grid; gap: 6px; }
 .report-hero-period { font-size: 0.8125rem; opacity: 0.9; }
 .report-hero-figure { display: grid; }
@@ -760,3 +751,14 @@ input[type='number'] {
   .sale-item .sale-quantity-actions { grid-column: 1 / -1; }
   .sale-item .sale-remove-line { margin-inline-start: auto; }
 }
+
+.amount-link {
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: .28em;
+  text-decoration-thickness: 1px;
+  padding-block: .35rem;
+}
+button.explain-row { width: 100%; text-align: start; align-items: center; }
+button.explain-row .explain-amount::after { content: ' ‹'; color: var(--action); }

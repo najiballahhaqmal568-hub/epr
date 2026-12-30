@@ -136,22 +136,10 @@ export default function Dashboard({
       <DirectTradeWarning review={directReview} />
       <CustomerGoodsReceiptWarning review={receiptReview} />
 
-      {(morning || evening) && (
-        <TimePrompt
-          kind={morning ? 'morning' : 'evening'}
-          cash={worth?.cash ?? 0}
-          noSalesYet={todaySales.length === 0}
-          yesterdayPending={yesterdayPending}
-          onCount={() => goTo('cash-count')}
-          onSkip={() => void db.settings.put({ key: 'homeMorningSkip', value: dayStart })}
-          onCloseDay={() => { if (closeDay !== null) setClosingDay(closeDay) }}
-          onOpenSales={() => setTodayView('net')}
-          onYesterday={() => { if (closeDay !== null) setClosingDay(closeDay) }}
-        />
-      )}
-
       <HomeHero isStaff={isStaff} todayTotal={todayTotal} todayCount={todaySales.length}
         todayCash={todayCash} summary={todaySummary} onOpen={setTodayView} />
+      <MoneyMap worth={worth} isStaff={isStaff} onOpen={setExplain} />
+
       {yesterdayPending && canAct && !morning && <button type="button" onClick={() => setClosingDay(closeDay)}
         className="mb-2 min-h-11 text-sm font-bold text-[var(--action)]">خلاصهٔ دیروز را ببینید ‹</button>}
 
@@ -166,7 +154,19 @@ export default function Dashboard({
         </div>
       )}
 
-      <MoneyMap worth={worth} isStaff={isStaff} onOpen={setExplain} />
+      {(morning || evening) && (
+        <TimePrompt
+          kind={morning ? 'morning' : 'evening'}
+          cash={worth?.cash ?? 0}
+          noSalesYet={todaySales.length === 0}
+          yesterdayPending={yesterdayPending}
+          onCount={() => goTo('cash-count')}
+          onSkip={() => void db.settings.put({ key: 'homeMorningSkip', value: dayStart })}
+          onCloseDay={() => { if (closeDay !== null) setClosingDay(closeDay) }}
+          onOpenSales={() => setTodayView('net')}
+          onYesterday={() => { if (closeDay !== null) setClosingDay(closeDay) }}
+        />
+      )}
 
       {!isStaff && <div role="group" aria-label="بخش‌های حساب" className="surface mb-4 grid grid-cols-2 gap-1 p-2">
         {([
@@ -208,7 +208,7 @@ export default function Dashboard({
 
       {picking && <ReceivePicker onClose={() => setPicking(false)} onPick={(c) => { setPicking(false); setReceiving(c) }} />}
       {receiving && <CustomerDetail customer={receiving} startPay onClose={() => setReceiving(null)} />}
-      {todayView && <TodaySalesModal view={todayView} sales={todaySales} goTo={goTo}
+      {todayView && <TodaySalesModal view={todayView} onOpen={setTodayView} sales={todaySales} goTo={goTo}
         onClose={() => setTodayView(null)} summary={todaySummary} />}
       {closingDay !== null && <DailyCloseModal day={closingDay} readyTradeUuids={directReview.readyTradeUuids} readyReceiptUuids={receiptReview.readyReceiptUuids}
         onClose={() => setClosingDay(null)}

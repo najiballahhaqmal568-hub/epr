@@ -1,3 +1,4 @@
+import ExplainModal from './dashboard/ExplainModal'
 import { Icon } from '../components/Icon'
 import InventorySalesReview from './inventory/InventorySalesReview'
 import { useEffect, useMemo, useState } from 'react'
@@ -37,6 +38,7 @@ export default function Inventory({
   openReorder?: boolean
   onReorderClosed?: () => void
 }) {
+  const [stockOpen, setStockOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<Product | 'new' | null>(null)
   const [showWizard, setShowWizard] = useState(false)
@@ -158,9 +160,10 @@ export default function Inventory({
     <div className="p-4 inventory-directory">
       <div className="page-heading"><div><h1>گدام و خرید</h1><p>موجودی، خرید و سفارش مجدد</p></div></div>
 
+      {stockOpen && <ExplainModal kind="stock" isStaff={accessFlags.isStaff} onClose={() => setStockOpen(false)} goTo={() => setStockOpen(false)} />}
       <section className="mb-5 surface inventory-summary" aria-label="خلاصهٔ موجودی">
-        <div><span>موجودی</span><strong className="inventory-money">{fmtNum(totalPairs)} جوړه</strong></div>
-        <div><span>ارزش خرید</span><strong className="inventory-money">{fmtMoney(totalValue)}</strong></div>
+        <div><span>موجودی</span><strong className="inventory-money"><button className="amount-link" aria-label="تفصیل موجودی گدام" onClick={() => setStockOpen(true)}>{fmtNum(totalPairs)} جوړه</button></strong></div>
+        <div><span>ارزش خرید</span><strong className="inventory-money"><button className="amount-link" aria-label="تفصیل ارزش خرید" onClick={() => setStockOpen(true)}>{fmtMoney(totalValue)}</button></strong></div>
         {noPricePairs > 0 && <p className="mt-2 text-xs font-bold text-amber-700">{fmtNum(noPricePairs)} جوړه هنوز قیمت خرید ندارد</p>}
       </section>
 

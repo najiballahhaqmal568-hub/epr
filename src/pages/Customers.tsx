@@ -1,3 +1,4 @@
+import { AmountLink, type AmountLine } from '../components/AmountDetails'
 import { matchesPhone } from '../lib/customerContact'
 import CollectionsReport from './customers/CollectionsReport'
 import { useRef, useState } from 'react'
@@ -48,6 +49,9 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
       // «۱۲» بنویسید تا ببینید کدام مشتری‌ها در آن صفحهٔ دفتر اند
       (Boolean(c.bookPage?.trim()) && toLatinDigits(c.bookPage!).includes(toLatinDigits(search)))
   )
+  const debts = (): AmountLine[] => inView.filter(c => c.balance > 0).map(c => ({
+    label: c.name, note: c.phone, amount: c.balance
+  })).sort((a,b) => b.amount - a.amount)
   const viewDebt = inView.reduce((s, c) => s + Math.max(0, c.balance), 0)
 
   // آخرین معاملهٔ هر مشتری — برای «دیر آمده»
@@ -162,7 +166,7 @@ export default function Customers({ onBack }: { onBack?: () => void }) {
         <button onClick={() => setView('wholesale')} aria-pressed={view === 'wholesale'}>دفتر عمده</button>
       </div>
       <dl className="surface customers-summary">
-        <div><dt>مجموع قرض {view === 'retail' ? 'پرچون' : 'عمده'}</dt><dd className="inventory-money text-red-700">{fmtMoney(viewDebt)}</dd></div>
+        <div><dt>مجموع قرض {view === 'retail' ? 'پرچون' : 'عمده'}</dt><dd className="inventory-money text-red-700"><AmountLink title={'مجموع قرض ' + (view === 'retail' ? 'پرچون' : 'عمده')} value={viewDebt} lines={debts} /></dd></div>
         <div><dt>مشتری در این دفتر</dt><dd>{fmtNum(inView.length)}</dd></div>
       </dl>
       <section className="inventory-management" aria-label="جستجو و چیدمان مشتریان">

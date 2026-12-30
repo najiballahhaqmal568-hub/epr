@@ -3699,6 +3699,8 @@ const SCENARIOS: { name: string; run: () => Promise<void> }[] = [
         await waitUntil(() => host.textContent?.includes('پرداخت به شیخ') === true)
         const amountInput = Array.from(host.querySelectorAll('label')).find((label) => label.textContent?.includes('مبلغ پرداختی'))?.querySelector('input') as HTMLInputElement
         fillInput(amountInput, '5000')
+        // The supplier and the available money changers load independently.
+        await waitUntil(() => host.querySelector('option[value="mixed"]') !== null)
         const method = Array.from(host.querySelectorAll('select')).find((select) =>
           Array.from(select.options).some((option) => option.value === 'mixed')
         )!

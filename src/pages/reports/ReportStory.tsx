@@ -1,3 +1,4 @@
+import { AmountLink, profitLines } from '../../components/AmountDetails'
 import { useState, type CSSProperties } from 'react'
 import type { Expense, ReturnDoc, Sale, Variant } from '../../db'
 import { Modal } from '../../components/ui'
@@ -100,7 +101,8 @@ export default function ReportStory({ data, from, to, periodKey, periodTitle, pr
           <p className="report-hero-period">{periodTitle}</p>
           <div className="report-hero-figure">
             <span>{isAll ? 'مفاد خالص' : `مفاد از جنس · ${KIND_NAME[kind]}`}</span>
-            <strong className={cur.profit < 0 ? 'is-loss' : undefined}>{fmtMoney(cur.profit)}</strong>
+            <strong className={cur.profit < 0 ? 'is-loss' : undefined}><AmountLink title={isAll ? 'حساب مفاد خالص' : 'حساب مفاد ' + KIND_NAME[kind]}
+              value={cur.profit} lines={() => profitLines(cur.summary, isAll)} /></strong>
           </div>
           {hasPrev && <p className="report-hero-delta" data-up={diff >= 0}>
             <span aria-hidden="true">{diff >= 0 ? '▲' : '▼'}</span> {fmtMoney(Math.abs(diff))} {diff >= 0 ? 'بیشتر' : 'کمتر'} از {prevName}

@@ -26,14 +26,9 @@ export default function HomeHero(p: {
   onOpen: (view: TodayView) => void
 }) {
   const summary = p.isStaff ? undefined : p.summary
-  const metrics = summary && [
-    ['gross', summary.grossProfit < 0 ? 'زیان فروش' : 'مفاد فروش', summary.grossProfit],
-    ['costs', 'مصارف با کرایه', summary.businessExpenses],
-    ['net', summary.netProfit < 0 ? 'زیان خالص امروز' : 'مفاد خالص امروز', summary.netProfit]
-  ] as const
   return <section aria-label="سرخط امروز" className="today-hero relative mb-4 overflow-hidden rounded-[23px] p-4">
     <Wave />
-    {!p.isStaff && !metrics ? <Skeleton rows={4} label="در حال خواندن حساب امروز…" /> : <>
+    {!p.isStaff && !summary ? <Skeleton rows={2} label="در حال خواندن حساب امروز…" /> : <>
       <button type="button" aria-label={`فروش امروز ${fmtMoney(p.todayTotal)} — از کجا آمد`}
         onClick={() => p.onOpen('sales')} className="relative flex w-full flex-wrap items-start justify-between gap-2 text-right">
         <span className="order-last flex flex-wrap gap-2 text-sm">
@@ -45,15 +40,13 @@ export default function HomeHero(p: {
           <strong className="today-total"><RollingNumber value={p.todayTotal} flash={ON_DARK} /></strong>
         </span>
       </button>
-      {metrics && <div className="today-metrics">
-        {metrics.map(([key, label, amount]) => <button key={key} type="button" onClick={() => p.onOpen(key)}
-          aria-label={label + ' ' + fmtMoney(Math.abs(amount)) + ' — از کجا آمد'}>
-          <span>{label}</span>
-          <strong className={amount < 0 ? 'text-[#ffc5ba]' : key === 'net' ? 'text-[#d2f4a8]' : ''}>
-            <RollingNumber value={Math.abs(amount)} flash={ON_DARK} />
-          </strong>
-        </button>)}
-      </div>}
+      {summary && <button type="button" className="relative mt-3 flex min-h-12 w-full flex-wrap items-center justify-between gap-x-2 border-t border-white/25 pt-2 text-right"
+        onClick={() => p.onOpen('net')} aria-label={(summary.netProfit < 0 ? 'زیان' : 'مفاد') + ' خالص امروز ' + fmtMoney(Math.abs(summary.netProfit)) + ' — از کجا آمد'}>
+        <span className="flex items-center gap-1">{summary.netProfit < 0 ? 'زیان' : 'مفاد'} خالص امروز <Icon name="chevron" width={15} height={15} /></span>
+        <strong className={'text-xl ' + (summary.netProfit < 0 ? 'text-[#ffc5ba]' : 'text-[#d2f4a8]')}>
+          <RollingNumber value={Math.abs(summary.netProfit)} flash={ON_DARK} />
+        </strong>
+      </button>}
     </>}
   </section>
 }

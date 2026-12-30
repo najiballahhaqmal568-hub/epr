@@ -1,9 +1,10 @@
+import { AmountLink, expenseLines } from '../../components/AmountDetails'
 import { expensesForPeriod } from '../../lib/fixedExpenses'
 import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { type ExpenseType } from '../../db'
-import { fmtNum, fmtMoney } from '../../lib/format'
+import { fmtNum } from '../../lib/format'
 import { Card } from '../../components/ui'
 import { STATS_PERIODS, periodBounds, periodLabel, type StatsPeriod } from '../../lib/period'
 import { TYPE_LABELS, TYPE_COLORS } from './labels'
@@ -46,7 +47,7 @@ export function ExpenseStats() {
 
       <div className="mb-3 rounded-2xl bg-red-700 p-4 text-white">
         <p className="text-sm opacity-80">مجموع مصارف {periodLabel(period)}</p>
-        <p className="text-3xl font-bold">{fmtMoney(total)}</p>
+        <p className="text-3xl font-bold"><AmountLink title="مجموع مصارف" value={total} lines={() => expenseLines(expenses ?? [])} /></p>
         <p className="mt-2 text-sm">{fmtNum(expenses?.length ?? 0)} مصرف</p>
       </div>
 
@@ -58,7 +59,7 @@ export function ExpenseStats() {
               {TYPE_LABELS[t]}
               {t === 'business' && <span className="mr-1 text-xs text-slate-400">(از مفاد کم می‌شود)</span>}
             </span>
-            <span className={`font-bold ${TYPE_COLORS[t]}`}>{fmtMoney(ofType(t))}</span>
+            <span className={`font-bold ${TYPE_COLORS[t]}`}><AmountLink title={TYPE_LABELS[t]} value={ofType(t)} lines={() => expenseLines((expenses ?? []).filter(e => e.type === t))} /></span>
           </div>
         ))}
       </Card>
@@ -69,7 +70,8 @@ export function ExpenseStats() {
         {catRows.map(([name, amt]) => (
           <div key={name} className="flex items-center justify-between border-b border-slate-100 py-1.5 text-sm last:border-0">
             <span className="text-slate-600">{name}</span>
-            <span className="font-bold text-slate-800">{fmtMoney(amt)}</span>
+            <span className="font-bold text-slate-800"><AmountLink title={name} value={amt}
+              lines={() => expenseLines((expenses ?? []).filter(e => (e.type === 'withdrawal' ? 'برداشت مالک' : e.categoryName) === name))} /></span>
           </div>
         ))}
       </Card>

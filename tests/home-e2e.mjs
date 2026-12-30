@@ -63,12 +63,12 @@ try {
   })
   await reloadAt(at(14, 30))
 
-  // Four daily amounts only. Yesterday's costs belong to the month, not today.
+  // Two headline amounts. Yesterday's costs belong to the month, not today.
   const hero = page.getByRole('region', { name: 'سرخط امروز' })
   const sale = hero.getByRole('button', { name: 'فروش امروز ۱۲٬۰۰۰ ؋ — از کجا آمد' })
   await sale.waitFor()
-  assert.equal(await hero.getByRole('button').count(), 4)
-  assert.match(await text(hero), /فروش امروز ۱۲٬۰۰۰ ؋ مفاد فروش ۸٬۰۰۰ ؋ مصارف با کرایه ۰ ؋ مفاد خالص امروز ۸٬۰۰۰ ؋/)
+  assert.equal(await hero.getByRole('button').count(), 2)
+  assert.match(await text(hero), /فروش امروز ۱۲٬۰۰۰ ؋ مفاد خالص امروز ۸٬۰۰۰ ؋/)
   assert.doesNotMatch(await text(page.locator('main')), /امسال|مفاد خالص این ماه|سهم شرکا/)
   await sale.click()
   const invoices = page.getByRole('dialog', { name: 'فروش امروز از کجا آمد' })
@@ -87,7 +87,7 @@ try {
       root.style.fontSize = '20px'
       copy.querySelectorAll('.rolling-digits').forEach(el => { el.textContent = '۱٬۲۳۴٬۵۶۷٬۸۹۰' })
       card.after(copy)
-      return [copy, ...copy.querySelectorAll('button, .today-metrics')].every(el => el.scrollWidth <= el.clientWidth + 1)
+      return [copy, ...copy.querySelectorAll('button')].every(el => el.scrollWidth <= el.clientWidth + 1)
     } finally {
       copy.remove()
       root.style.fontSize = previousSize
@@ -101,7 +101,13 @@ try {
   const row = name => map.getByRole('button', { name: new RegExp('^' + name) })
   assert.match(await text(row('موجودی صندوق')), /۸٬۰۰۰ ؋/)
   assert.match(await text(row('طلب از مشتریان')), /۳۸٬۰۰۰ ؋/)
-  assert.match(await text(row('ارزش اجناس گدام')), /۴۶٬۰۰۰ ؋/)
+  assert.match(await text(row('دارایی خالص تجارت')), /۸۶٬۰۰۰ ؋/)
+  await row('دارایی خالص تجارت').click()
+  const assets = page.getByRole('dialog', { name: 'دارایی خالص تجارت' })
+  await assets.getByText('ارزش اجناس گدام').waitFor()
+  assert.match(await text(assets), /ارزش اجناس گدام ۴۶٬۰۰۰ ؋/)
+  await page.keyboard.press('Escape')
+  await assets.waitFor({ state: 'hidden' })
   assert.match(await text(row('قرض ما به دیگران')), /۶٬۰۰۰ ؋/)
   await row('قرض ما به دیگران').click()
   const debts = page.getByRole('dialog', { name: 'قرض ما از کجا آمد' })
@@ -214,7 +220,7 @@ try {
   await staffHero.getByRole('button', { name: 'فروش امروز ۱۲٬۰۰۰ ؋ — از کجا آمد' }).waitFor()
   assert.doesNotMatch(await text(staffHero), /مفاد|زیان|مصرف/)
   assert.equal(await page.getByRole('group', { name: 'بخش‌های حساب' }).count(), 0)
-  assert.doesNotMatch(await text(map), /ارزش اجناس گدام/)
+  assert.doesNotMatch(await text(map), /ارزش اجناس گدام|دارایی خالص تجارت/)
   await staffHero.getByRole('button').click()
   assert.doesNotMatch(await text(invoices), /مفاد|زیان|سهم شرکا|قیمت خرید/)
 
