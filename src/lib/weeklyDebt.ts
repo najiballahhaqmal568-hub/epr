@@ -33,10 +33,14 @@ function paymentCategory(p: Payment, ready: ReadonlySet<string>): Category {
   return p.via === 'opening' ? 'opening' : 'other'
 }
 
-export function weeklyDebt(data: Ledger, today: number, weeksAgo: number) {
+export type DebtBook = 'all' | Customer['type']
+
+export function weeklyDebt(data: Ledger, today: number, weeksAgo: number, book: DebtBook = 'all') {
   const start = shopWeekStart(today) - weeksAgo * 7 * day
   const end = Math.min(today, start + 6 * day)
-  const accounts = new Map(data.customers.filter(c => !c.deleted).map(c =>
+  // Receipts and balances belong to the customer's book, even if a sale used another price list.
+  const customers = data.customers.filter(c => !c.deleted && (book === 'all' || (c.type ?? 'retail') === book))
+  const accounts = new Map(customers.map(c =>
     [c.id!, { name: c.name, closing: c.balance, movement: 0 }]))
   const entries = new Map<Category, Entry[]>()
   function add(key: Category, entry: Entry) {

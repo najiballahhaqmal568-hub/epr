@@ -5,9 +5,10 @@ import { Icon } from '../../components/Icon'
 import { Modal, Skeleton } from '../../components/ui'
 import { fmtMoney } from '../../lib/format'
 import { promiseLabel, useShopDay } from '../../lib/paymentPromise'
-import { readDebtLedger, weeklyDebt } from '../../lib/weeklyDebt'
+import { readDebtLedger, weeklyDebt, type DebtBook } from '../../lib/weeklyDebt'
 
 const title = 'راپور هفته‌وار قرض‌ها'
+const books = { all: 'همه', retail: 'پرچون', wholesale: 'عمده' }
 
 export default function WeeklyDebtReport({ summary }: { summary?: { cash: number; goods: number } }) {
   const [open, setOpen] = useState(false)
@@ -38,12 +39,19 @@ function AmountRow({ label, total, lines }: { label: string; total: number; line
 function Week() {
   const today = useShopDay()
   const [weeksAgo, setWeeksAgo] = useState(0)
+  const [book, setBook] = useState<DebtBook>('all')
   const data = useLiveQuery(readDebtLedger, [])
-  const report = useMemo(() => data && weeklyDebt(data, today, weeksAgo), [data, today, weeksAgo])
+  const report = useMemo(() => data && weeklyDebt(data, today, weeksAgo, book), [data, today, weeksAgo, book])
   if (!report) return <Skeleton label="در حال خواندن حساب‌ها…" />
   const { start, end, change, opening, closing, credit, received, cash, goods, other, changes } = report
   const direction = change > 0 ? 'زیاد شد' : 'کم شد'
   return <div className="text-sm [overflow-wrap:anywhere]">
+    <div role="group" aria-label="دفتر مشتریان" className="segmented mb-2">
+      {(Object.keys(books) as DebtBook[]).map(key =>
+        <button key={key} className="min-h-11" aria-pressed={book === key} onClick={() => setBook(key)}>
+          {books[key]}
+        </button>)}
+    </div>
     <div role="group" aria-label="انتخاب هفته" className="grid grid-cols-3 gap-1 text-[var(--action)]">
       <button className="min-h-11" onClick={() => setWeeksAgo(weeksAgo + 1)}>هفتهٔ پیش</button>
       <button className="rounded-xl bg-[var(--action-tint)] font-bold" disabled={!weeksAgo} onClick={() => setWeeksAgo(0)}>این هفته</button>
@@ -52,7 +60,7 @@ function Week() {
     <p className="my-3 text-center text-[var(--text-secondary)]">{promiseLabel(start)} تا {promiseLabel(end)}</p>
     <section className="surface overflow-hidden" aria-label="تغییر قرض‌های دکان">
       <div className="bg-[var(--action-tint)] p-4 text-center">
-        <p>باقی قرض مشتریان</p>
+        <p>باقی قرض مشتریان{book !== 'all' && ' ' + books[book]}</p>
         <p aria-live="polite" className="mt-1 text-xl font-bold text-[var(--action)]">
           {changes.length ? <AmountLink title="تغییر قرض هر مشتری" value={change} lines={() => changes}>
             {change ? fmtMoney(Math.abs(change)) + ' ' + direction : 'تغییر نکرد'}
