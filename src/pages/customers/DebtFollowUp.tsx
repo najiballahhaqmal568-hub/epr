@@ -1,3 +1,4 @@
+import WeeklyDebtReport from './WeeklyDebtReport'
 import { PersonalPlan, PlanButtons, PlanControls } from './PersonalPlan'
 import type { DebtPlan, PlanDay } from '../../lib/debtPlan'
 import { useState } from 'react'
@@ -139,10 +140,7 @@ function Directory({ data, today, weekday, setWeekday, section, open }: {
     <details open={section === 'more'} className="mb-3 text-sm">
       <summary className="cursor-pointer py-3 font-bold">{section === 'suggestions' && 'بیشتر · '}مشخصات ناقص و برنامهٔ تماس</summary>
       <p className="mb-2 text-xs">لست شخصی در همین دستگاه ذخیره می‌شود.</p>
-      <section className="mb-3 rounded-2xl bg-[var(--action-tint)] p-3 text-sm leading-6">
-        <p className="font-bold">وصول تمام دکان از شنبه تا امروز · {fmtMoney(data.cash + data.goods)}</p>
-        <p>نقد {fmtMoney(data.cash)} · جنس {fmtMoney(data.goods)}</p>
-      </section>
+      <WeeklyDebtReport summary={data} />
       <div className="my-2 grid grid-cols-2 gap-2">
         <select aria-label="دفتر مشتریان" className={inputCls} value={type} onChange={e => setType(e.target.value)}>
           <option value="">همهٔ مشتریان</option><option value="retail">پرچون</option>

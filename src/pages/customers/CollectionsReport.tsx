@@ -1,3 +1,4 @@
+import WeeklyDebtReport from './WeeklyDebtReport'
 import { AmountLink } from '../../components/AmountDetails'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -62,6 +63,7 @@ function CollectionsBody({ customerId }: { customerId?: number }) {
       </div>
     </section>
     <p className="mb-3 text-xs leading-6 text-[var(--text-secondary)]">پول فروش نقدی و پرداخت‌های معاملهٔ مستقیم در این جمع شامل نیست.</p>
+    {customerId === undefined && <WeeklyDebtReport />}
     {pending > 0 && <p role="status" className="mb-3 rounded-xl bg-amber-50 p-3 text-amber-900">
       {fmtNum(pending)} سند کفش هنوز تأیید نشده و در جمع رسیدها نیامده است.
     </p>}

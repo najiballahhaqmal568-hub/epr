@@ -1,4 +1,4 @@
-import { db, type Customer, type Payment } from '../db'
+import { db, type Customer, type Payment, type Sale } from '../db'
 import { reviewCustomerGoodsReceipt } from './customerGoodsReceiptState'
 import { isCustomerCashReceipt, isCustomerGoodsReceipt } from './directTradeReports'
 import { addCalendarDays, jalaliDateParts, startOfDay } from './format'
@@ -65,18 +65,24 @@ export function readCollections(today: number, customerId?: number) {
         : db.payments.where('[partyType+partyId]').equals(['customer', customerId]).toArray(),
       db.customers.toArray()
     ])
-    const ready = new Set<string>()
-    const ids = new Set(payments.flatMap(p => !p.deleted && p.goodsReceipt?.status === 'active' ? [p.goodsReceipt.receiptUuid] : []))
-    if (ids.size) {
-      // Include tombstones and other parties for linked corrections and onward sales.
-      const [anchors, adjustments, sales, cashMovements, variants, products, syncConflicts] = await Promise.all([
-        customerId === undefined ? payments : db.payments.toArray(),
-        db.adjustments.toArray(), db.sales.toArray(), db.cashMovements.toArray(), db.variants.toArray(), db.products.toArray(),
-        db.syncState.filter(row => row.key.startsWith('goodsReceiptConflict:')).toArray()
-      ])
-      const rows = { payments: anchors, adjustments, sales, cashMovements, customers, variants, products, syncConflicts }
-      for (const id of ids) if (reviewCustomerGoodsReceipt(id, rows).status === 'ready') ready.add(id)
-    }
+    const ready = await readyGoodsReceipts(payments, customers, customerId !== undefined)
     return summarizeCollections(payments, customers, ready, today, customerId)
   })
+}
+
+// Reuse the same linked-document checks in both collection reports.
+export async function readyGoodsReceipts(payments: Payment[], customers: Customer[], scoped: boolean, allSales?: Sale[]) {
+  const ready = new Set<string>()
+  const ids = new Set(payments.flatMap(p => !p.deleted && p.goodsReceipt?.status === 'active' ? [p.goodsReceipt.receiptUuid] : []))
+  if (ids.size) {
+    // Include tombstones and other parties for linked corrections and onward sales.
+    const [anchors, adjustments, sales, cashMovements, variants, products, syncConflicts] = await Promise.all([
+      scoped ? db.payments.toArray() : payments,
+      db.adjustments.toArray(), allSales ?? db.sales.toArray(), db.cashMovements.toArray(), db.variants.toArray(), db.products.toArray(),
+      db.syncState.filter(row => row.key.startsWith('goodsReceiptConflict:')).toArray()
+    ])
+    const rows = { payments: anchors, adjustments, sales, cashMovements, customers, variants, products, syncConflicts }
+    for (const id of ids) if (reviewCustomerGoodsReceipt(id, rows).status === 'ready') ready.add(id)
+  }
+  return ready
 }

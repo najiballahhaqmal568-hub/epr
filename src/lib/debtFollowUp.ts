@@ -1,6 +1,6 @@
 import { readPlan } from './debtPlan'
 import { accessFlags, db, newUuid, type Customer, type DebtContact, type Payment } from '../db'
-import { daysLate, promiseTimestamp, shopDay, withCurrentPromises } from './paymentPromise'
+import { daysLate, promiseTimestamp, shopDay, shopWeekStart, withCurrentPromises } from './paymentPromise'
 import { phoneKey } from './customerContact'
 import { readCollections } from './customerCollections'
 import { addCalendarDays, toLatinDigits } from './format'
@@ -59,7 +59,7 @@ export async function debtBoard(today: number, weekday: number) {
     readCollections(addCalendarDays(Date.now(), 1))
   ])
   const latest = new Map<number, Payment>()
-  const week = today - ((new Date(today).getUTCDay() + 1) % 7) * day
+  const week = shopWeekStart(today)
   let cash = 0, goods = 0
   for (const p of report.receipts()) {
     const date = shopDay(p.date)

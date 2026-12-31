@@ -21,6 +21,8 @@ export function shopDay(now = Date.now()) {
   const part = (type: string) => Number(parts.find(p => p.type === type)?.value)
   return Date.UTC(part('year'), part('month') - 1, part('day'))
 }
+// Saturday through Friday, using calendar labels returned by shopDay.
+export const shopWeekStart = (today: number) => today - ((new Date(today).getUTCDay() + 1) % 7) * dayMs
 export const daysLate = (ts: number, today: number) => today / dayMs - Math.floor(ts / dayMs)
 
 export function useShopDay() {
