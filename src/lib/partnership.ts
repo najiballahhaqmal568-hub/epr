@@ -19,9 +19,9 @@ import { consumptionExpenses } from './fixedExpenses'
 import { db, type Supplier } from '../db'
 import { afn, addPartnerWithdrawal, recordCapitalCash } from './ops'
 import { netWorth } from './networth'
-import { fmtMoney, startOfDay } from './format'
+import { fmtDate, fmtMoney, startOfDay } from './format'
 import { checkPartnerName, checkShareRoom, effectiveShareDate, shareAt } from './shareSchedule'
-import { compareTradingShares, partnershipProfitShares } from './partnershipProfit'
+import { compareTradingShares, partnershipDraws, partnershipProfitShares } from './partnershipProfit'
 
 export const PARTNERSHIP_START = 'partnershipStart'
 
@@ -278,11 +278,41 @@ export interface SettleInput {
   yearProfit: number
   withdrawnBy: (name: string) => number
   expectedShares?: number[]
+  expectedStart?: number
+  expectedPartners?: Pick<Supplier, 'id' | 'name' | 'capital'>[]
 }
 
 export interface SettleResult {
   paid: { name: string; amount: number }[]
   exited: string[]
+}
+
+// Shares can stay identical after a withdrawal. Recheck the amounts used
+// for payment against the ledger inside the same write transaction.
+async function verifySettlement(input: SettleInput, partners: Supplier[], from: number, cutoff: number) {
+  const previous = input.expectedPartners
+  const changed = 'حساب شراکت تغییر کرده است. حساب تازه را بررسی و دوباره تأیید کنید.'
+  if ((input.expectedStart !== undefined && input.expectedStart !== from) ||
+      (previous && (previous.length !== partners.length || previous.some((p, i) =>
+        p.id !== partners[i].id || p.name !== partners[i].name || p.capital !== partners[i].capital)))) {
+    throw new Error(changed)
+  }
+  const [cash, expenses, goods, worth, adjustment] = await Promise.all([
+    db.cashMovements.where('date').aboveOrEqual(from).toArray(),
+    db.expenses.where('date').aboveOrEqual(from).toArray(),
+    consumptionExpenses(from, Number.MAX_SAFE_INTEGER), netWorth(), contractCapitalAdjustment()
+  ])
+  const { rows, taken } = partnershipDraws(cash, [...expenses, ...goods], from, Number.MAX_SAFE_INTEGER)
+  // A later posting included in today's totals would also fall in the new year.
+  const latestDraw = rows.reduce((latest, row) => Math.max(latest, row.date), 0)
+  if (latestDraw >= cutoff) {
+    throw new Error('برای جلوگیری از حساب دوبارهٔ برداشت، سال را پس از وقت آخرین برداشت ببندید. آخرین برداشت در ' + fmtDate(latestDraw) + ' ثبت است.')
+  }
+  const draws = partners.reduce((sum, p) => sum + taken(p.name), taken(''))
+  const capital = partners.reduce((sum, p) => sum + (p.capital ?? 0), 0)
+  if (partners.some(p => taken(p.name) !== input.withdrawnBy(p.name)) ||
+      worth.assets + draws - capital - adjustment !== input.yearProfit) throw new Error(changed)
+  return taken
 }
 
 /**
@@ -300,14 +330,16 @@ export async function settleYear(input: SettleInput): Promise<SettleResult> {
     const yearStart = Number((await db.settings.get(PARTNERSHIP_START))?.value ?? 0)
     const closedThrough = Number((await db.settings.get('partnershipClosedThrough'))?.value ?? 0)
     const cutoff = Date.now() + 1
-    const shares = await partnershipProfitShares(partners, input.yearProfit, Math.max(yearStart, closedThrough), cutoff)
+    const from = Math.max(yearStart, closedThrough)
+    const taken = input.expectedShares ? await verifySettlement(input, partners, from, cutoff) : input.withdrawnBy
+    const shares = await partnershipProfitShares(partners, input.yearProfit, from, cutoff)
     const expected = input.expectedShares
     if (expected && (expected.length !== shares.length || expected.some((share, index) => share !== shares[index]))) {
       throw new Error('سهم‌ها تغییر کردند. حساب تازه را بررسی و دوباره تأیید کنید.')
     }
     const plan = partners.map((p, i) => ({
       p,
-      pay: shares[i] - input.withdrawnBy(p.name),
+      pay: shares[i] - taken(p.name),
       choice: input.choices[p.id!] ?? 'take'
     }))
     if (!input.payCash) {
@@ -320,12 +352,12 @@ export async function settleYear(input: SettleInput): Promise<SettleResult> {
       if (choice === 'exit') {
         const total = (p.capital ?? 0) + pay
         if (input.payCash && total > 0) {
-          await addPartnerWithdrawal(p.name, total, 'تصفیهٔ خروج از شراکت')
+          await addPartnerWithdrawal(p.name, total, 'تصفیهٔ خروج از شراکت', cutoff - 1)
           result.paid.push({ name: p.name, amount: total })
         }
         result.exited.push(p.name)
       } else if (choice === 'take' && pay > 0 && input.payCash) {
-        await addPartnerWithdrawal(p.name, pay, 'سهم فایدهٔ سال')
+        await addPartnerWithdrawal(p.name, pay, 'سهم فایدهٔ سال', cutoff - 1)
         result.paid.push({ name: p.name, amount: pay })
       }
     }
@@ -335,8 +367,10 @@ export async function settleYear(input: SettleInput): Promise<SettleResult> {
       // «فایده را می‌گیرد» با نقص: نقص از سرمایه کم می‌شود
       else if (pay < 0) await db.suppliers.update(p.id!, { capital: Math.max(0, (p.capital ?? 0) + pay) })
     }
+    // All payouts above belong to the last instant of the old year.
+    // Start the new period immediately, with no gap for a subsequent sale.
     await db.settings.bulkPut([
-      { key: PARTNERSHIP_START, value: Date.now() + 1000 },
+      { key: PARTNERSHIP_START, value: cutoff },
       { key: 'partnershipClosedThrough', value: cutoff }
     ])
   })

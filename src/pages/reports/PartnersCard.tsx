@@ -4,7 +4,7 @@ import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { accessFlags, db } from '../../db'
-import { fmtShare, fmtMoney, fmtDate, fmtDateShort, toDateInput, fromDateInput } from '../../lib/format'
+import { addCalendarDays, fmtShare, fmtMoney, fmtDate, fmtDateShort, toDateInput, fromDateInput } from '../../lib/format'
 import { Modal, Field, inputCls, PrimaryBtn, Card } from '../../components/ui'
 import { addPartnerWithdrawal, afn } from '../../lib/ops'
 import PartnershipDateField from '../../components/PartnershipDateField'
@@ -12,7 +12,7 @@ import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import { netWorth } from '../../lib/networth'
 import { contractCapitalAdjustment, addPartner, setPartnerCapital, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
 import { parseNum } from '../../lib/format'
-import { isCashDraw, isExpenseDraw, ownerAccount, partnershipOverview, partnershipProfitShares } from '../../lib/partnershipProfit'
+import { isExpenseDraw, ownerAccount, partnershipDraws, partnershipOverview, partnershipProfitShares } from '../../lib/partnershipProfit'
 import Row from './Row'
 import { PartnerBalance, PartnershipSummary, PartnerProfitDetails } from './PartnerProfitDetails'
 import PartnerShareModal from './PartnerShareModal'
@@ -76,18 +76,11 @@ export function PartnersCard() {
   const editingShare = action?.kind === 'share' ? partners?.find(p => p.id === action.id) : undefined
   // سندهای نوِ خانه/شخصی کل مبلغ را نگه می‌دارند، حتی اگر بخشی قرض باشد.
   // حرکت صندوقِ همان سند دوباره جمع نمی‌شود؛ سندهای قدیمی همچنان از حرکت صندوق خوانده می‌شوند.
-  const legacyDraws = movements?.filter((m) =>
-    m.date >= start && isCashDraw(m)
-  ) ?? []
   const allExpenseDraws = privateExpenses?.filter(isExpenseDraw) ?? []
-  const expenseDraws = allExpenseDraws.filter((e) => e.date >= start)
-  const wSince = (n: string) =>
-    legacyDraws.filter((m) => m.partnerName === n).reduce((s, m) => s - m.amount, 0)
-    + expenseDraws.filter((e) => e.partnerName === n).reduce((s, e) => s + (e.drawAmount ?? 0), 0)
+  const { taken: wSince } = partnershipDraws(movements ?? [], allExpenseDraws, sharePeriodStart, addCalendarDays(today, 1))
   const capSum = partners?.reduce((s, p) => s + (p.capital ?? 0), 0) ?? 0
   // برداشت‌های بی‌نام (مصرف خانه/شخصی مالک) هم باید در مفاد سال حساب شود
-  const untaggedDraw = legacyDraws.filter((m) => !m.partnerName).reduce((s, m) => s - m.amount, 0)
-    + expenseDraws.filter((e) => !e.partnerName).reduce((s, e) => s + (e.drawAmount ?? 0), 0)
+  const untaggedDraw = wSince('')
   const wSum = (partners?.reduce((s, p) => s + wSince(p.name), 0) ?? 0) + untaggedDraw
   const yearProfit = assets + wSum - capSum - openingAdjustment
   const shareSum = partners?.reduce((s, p) => s + (p.share ?? 0), 0) ?? 0
@@ -401,24 +394,37 @@ function SettleModal({
   const [choices, setChoices] = useState<Record<number, SettleChoice>>({})
   const [payCash, setPayCash] = useState(true)
   const [done, setDone] = useState(false)
+  const [closing, setClosing] = useState(false)
   const [error, setError] = useState('')
   // تأیید دومرحله‌ای: برای بستن سال باید عبارت دقیق تایپ شود
-  const [confirmStr, setConfirmStr] = useState('')
+  const [confirmation, setConfirmation] = useState<{ text: string; preview: string }>()
 
   const shares = useLiveQuery(() => partnershipProfitShares(partners, yearProfit, sharePeriodStart), [partners, yearProfit, sharePeriodStart])
 
+  // Live queries can refresh the figures while the owner is typing.
+  // Only accept confirmation for the payment plan that was reviewed.
+  const preview = JSON.stringify([sharePeriodStart, yearProfit, wSum, shares, payCash, choices,
+    partners.map(p => [p.id, p.name, p.capital, p.share, wSince(p.name)])])
+  const confirmStr = confirmation?.preview === preview ? confirmation.text : ''
+  const canClose = !!shares && !closing && confirmStr.trim() === 'بستن سال'
+
   async function closeYear() {
-    if (!shares) return
+    if (!shares || !canClose) return
+    setClosing(true)
     try {
       await settleYear({
         choices,
         payCash,
         yearProfit,
         withdrawnBy: wSince,
+        expectedStart: sharePeriodStart,
+        expectedPartners: partners,
         expectedShares: shares
       })
       setDone(true)
     } catch (e) {
+      setClosing(false)
+      setConfirmation(undefined)
       setError(e instanceof Error ? e.message : String(e))
     }
   }
@@ -490,10 +496,12 @@ function SettleModal({
       <p className="mb-2 rounded-xl bg-red-50 p-2 text-xs font-bold text-red-700">
         ⚠️ بستن سال برگشت‌ناپذیر است: سرمایه‌ها و خروج شرکا همین امروز ثبت می‌شود و سال جدید شروع می‌گردد.
       </p>
+      {!closing && confirmation?.text && confirmation.preview !== preview &&
+        <p role="alert" className="mb-2 text-sm text-[var(--danger)]">حساب یا روش پرداخت تغییر کرد. دوباره بررسی و تأیید کنید.</p>}
       <Field label="برای تأیید، عبارت «بستن سال» را دقیق بنویسید *">
-        <input className={inputCls} value={confirmStr} onChange={(e) => setConfirmStr(e.target.value)} placeholder="بستن سال" />
+        <input className={inputCls} value={confirmStr} onChange={(e) => setConfirmation({ text: e.target.value, preview })} placeholder="بستن سال" />
       </Field>
-      <PrimaryBtn disabled={confirmStr.trim() !== 'بستن سال' || !shares} onClick={closeYear}>
+      <PrimaryBtn disabled={!canClose} onClick={closeYear}>
         ✓ بستن سال و شروع سال جدید
       </PrimaryBtn>
     </Modal>

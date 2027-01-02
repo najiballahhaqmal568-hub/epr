@@ -9,7 +9,7 @@ import { reviewDirectTrade } from './directTradeState'
 import { addCalendarDays } from './format'
 import { inspectIntegrity, readIntegrityBooks } from './integrity'
 import { computeNetWorth } from './networth'
-import { isCashDraw, isExpenseDraw, ownerAccount, singlePartnerSplit, tradingAroundEntry } from './partnershipProfit'
+import { ownerAccount, partnershipDraws, singlePartnerSplit, tradingAroundEntry } from './partnershipProfit'
 
 type Books = Awaited<ReturnType<typeof readIntegrityBooks>> & { movements: CashMovement[] }
 
@@ -122,10 +122,7 @@ export async function readPartnershipPeriods(partnerId: number) {
       ...books.suppliers.flatMap(s => dailyCharges(s, start, until, now))],
     ...ready
   })
-  const draws = [
-    ...movements.filter(isCashDraw).map(m => ({ date: m.date, name: m.partnerName, amount: -m.amount })),
-    ...[...books.expenses, ...goods].filter(isExpenseDraw).map(e => ({ date: e.date, name: e.partnerName, amount: e.drawAmount! }))
-  ].filter(row => row.date >= start && row.date <= now)
+  const { rows: draws, taken } = partnershipDraws(movements, [...books.expenses, ...goods], start, until)
   const additions = capitalAdditions(ledger, partners, entry, now)
   const added = additions.reduce((sum, row) => sum + row.amount, 0)
   const today = computeNetWorth(ledger, now)
@@ -136,8 +133,7 @@ export async function readPartnershipPeriods(partnerId: number) {
   // Only the single mid-year partner case has an unambiguous unlisted owner.
   // The residual is an estimate, never a new capital posting or a settlement.
   const split = singlePartnerSplit(partners, entry, until, after.profit, after.shares[0])
-  const taken = draws.reduce((sum, d) => d.name === partner.name ? sum + d.amount : sum, 0)
-  const owner = split && ownerAccount(split, today, taken)
+  const owner = split && ownerAccount(split, today, taken(partner.name))
   if (owner && added !== partner.capital) warnings.push('سرمایهٔ شریک با اسناد افزایش سرمایه از روز شراکت برابر نیست. تاریخ و مبلغ ورود پول را بررسی کنید.')
   return { name: partner.name, entry, before, after, worth, current, owner, warnings, additions, added,
     priorDraws, withdrawals, expected, difference: expected === null ? null : current - expected }

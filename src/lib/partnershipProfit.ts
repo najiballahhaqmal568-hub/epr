@@ -216,6 +216,18 @@ export function isExpenseDraw(e: Expense) {
   return !e.deleted && (e.type === 'home' || e.type === 'personal') && typeof e.drawAmount === 'number'
 }
 
+// A date-only document can be stored at noon while the shop opens earlier.
+// Include the same whole accounting day as the trading report and statement.
+export function partnershipDraws(cash: CashMovement[], expenses: Expense[], from: number, until: number) {
+  const rows = [
+    ...cash.filter(isCashDraw).map(m => ({ date: m.date, name: m.partnerName, amount: -m.amount })),
+    ...expenses.filter(isExpenseDraw).map(e => ({ date: e.date, name: e.partnerName, amount: e.drawAmount! }))
+  ].filter(row => row.date >= from && row.date < until)
+  const totals = new Map<string, number>()
+  for (const { name, amount } of rows) totals.set(name || '', (totals.get(name || '') ?? 0) + amount)
+  return { rows, taken: (name: string) => totals.get(name) ?? 0 }
+}
+
 export type PartnershipOverview = Awaited<ReturnType<typeof partnershipOverview>>
 
 export async function partnerStatement(overview: PartnershipOverview, index: number, firstDay: number, lastDay: number) {

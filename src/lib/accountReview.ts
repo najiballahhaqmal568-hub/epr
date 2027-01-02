@@ -2,7 +2,7 @@ import { consumptionExpenses } from './fixedExpenses'
 import { db, saleCashPaid, type CashMovement } from '../db'
 import { unresolved } from './countConflicts'
 import { boxOf } from './financialPosting'
-import { fmtDate, fmtMoney, fmtNum } from './format'
+import { addCalendarDays, fmtDate, fmtMoney, fmtNum } from './format'
 import { inspectIntegrity, readIntegrityBooks } from './integrity'
 import { computeNetWorth } from './networth'
 import { afn, expenseCashPaid } from './ops'
@@ -93,14 +93,15 @@ async function reviewCapital(books: Books, assets: number, now: number) {
   const start = Math.max(Number(year?.value ?? 0), Number(closed?.value ?? 0))
   if (!partners.length || partners.some(p => !Number.isFinite(p.capital)) || !Number.isFinite(start) || start <= 0 || start > now) return null
 
+  const until = addCalendarDays(now, 1)
   const [overview, adjustment, goods] = await Promise.all([
-    partnershipOverview(partners, now), contractCapitalAdjustment(), consumptionExpenses(start, now + 1)
+    partnershipOverview(partners, now), contractCapitalAdjustment(), consumptionExpenses(start, until)
   ])
   if (overview.netProfit === undefined) return null
   const capital = partners.reduce((sum, p) => sum + (p.capital ?? 0), 0)
   const names = new Set(partners.map(p => p.name))
   const inYear = (row: { date: number; partnerName?: string }) =>
-    row.date >= start && (!row.partnerName || names.has(row.partnerName))
+    row.date >= start && row.date < until && (!row.partnerName || names.has(row.partnerName))
   const drawLines = [
     ...books.movements.filter(m => inYear(m) && isCashDraw(m)).map(m => ({
       label: m.partnerName || 'بدون نام شریک', amount: m.amount, date: m.date,
