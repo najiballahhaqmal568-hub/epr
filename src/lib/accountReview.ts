@@ -101,8 +101,16 @@ async function reviewCapital(books: Books, assets: number, now: number) {
   const names = new Set(partners.map(p => p.name))
   const inYear = (row: { date: number; partnerName?: string }) =>
     row.date >= start && (!row.partnerName || names.has(row.partnerName))
-  const draws = books.movements.reduce((sum, m) => inYear(m) && isCashDraw(m) ? sum - m.amount : sum, 0)
-    + [...books.expenses, ...goods].reduce((sum, e) => inYear(e) && isExpenseDraw(e) ? sum + e.drawAmount! : sum, 0)
+  const drawLines = [
+    ...books.movements.filter(m => inYear(m) && isCashDraw(m)).map(m => ({
+      label: m.partnerName || 'بدون نام شریک', amount: m.amount, date: m.date,
+      note: m.type === 'withdrawal' ? 'برداشت نقدی' : m.type === 'homeExpense' ? 'مصرف خانه' : 'مصرف شخصی'
+    })),
+    ...[...books.expenses, ...goods].filter(e => inYear(e) && isExpenseDraw(e)).map(e => ({
+      label: e.partnerName || 'بدون نام شریک', amount: -e.drawAmount!, date: e.date, note: e.categoryName
+    }))
+  ]
+  const draws = drawLines.reduce((sum, line) => sum - line.amount, 0)
   const expected = afn(capital + adjustment + overview.netProfit - draws)
   const difference = assets - expected
   const hints: string[] = []
@@ -114,13 +122,45 @@ async function reviewCapital(books: Books, assets: number, now: number) {
     if (counts.length) hints.push(`در ${fmtNum(counts.length)} شمارش صندوق تفاوت ثبت شده است. ببینید کسر یا اضافه چگونه حساب شده است.`)
     if (!hints.length) hints.push('سرمایه و تاریخ شروع سال، قرض‌های قبلی و تغییر قیمت تمام‌شدهٔ جنس را بررسی کنید.')
   }
-  return { start, capital, adjustment, profit: overview.netProfit, draws, expected, difference, hints }
+  const summary = overview.rows.find(row => row.start === start)?.summary
+  return { start, capital, adjustment, profit: overview.netProfit, summary, draws, drawLines, expected, difference, hints }
+}
+
+const reviewTables = [db.sales, db.purchases, db.payments, db.expenses, db.returns,
+  db.variants, db.customers, db.suppliers, db.products, db.cashMovements, db.reconciliations,
+  db.adjustments, db.settings, db.syncState]
+
+// Use the same snapshot and trading result as the account review. Never derive
+// profit from assets, since that would make any difference disappear.
+export function readAssetOrigins() {
+  return db.transaction('r', reviewTables, async () => {
+    const now = Date.now()
+    const books = await readBooks()
+    const { assets } = computeNetWorth(books)
+    const review = await reviewCapital(books, assets, now)
+    if (!review) return { assets, period: null }
+
+    const partners = books.suppliers.filter(p => !p.deleted && p.kind === 'partner')
+    const registered = partners.map(p => ({ label: p.name, amount: p.capital! }))
+    const names = new Set(partners.map(p => p.name))
+    const ids = new Set(partners.map(p => p.id))
+    // Capital already includes both new money and loans converted to equity.
+    // Use the conversion posting date, not the effective profit-sharing date.
+    const additions = [
+      ...books.movements.filter(m => m.type === 'capitalIn' && m.partnerName && names.has(m.partnerName))
+        .map(m => ({ label: m.partnerName!, date: m.date, amount: m.amount, note: 'سرمایهٔ نقدی' })),
+      ...books.payments.filter(p => !p.deleted && p.capitalConversion && p.partyType === 'supplier' && ids.has(p.partyId))
+        .map(p => ({ label: p.partyName, date: p.date, amount: p.amount, note: 'تبدیل قرض به سرمایه' }))
+    ].filter(row => row.date >= review.start && row.date <= now).sort((a, b) => b.date - a.date)
+    const added = additions.reduce((sum, row) => sum + row.amount, 0)
+    // The app stores current capital, not an immutable opening snapshot.
+    const opening = added <= review.capital ? review.capital - added : null
+    return { assets, period: { ...review, registered, additions, added, opening } }
+  })
 }
 
 export function runAccountReview() {
-  return db.transaction('r', [db.sales, db.purchases, db.payments, db.expenses, db.returns,
-    db.variants, db.customers, db.suppliers, db.products, db.cashMovements, db.reconciliations,
-    db.adjustments, db.settings, db.syncState], async () => {
+  return db.transaction('r', reviewTables, async () => {
     const now = Date.now()
     const books = await readBooks()
     const report = inspectIntegrity(books)

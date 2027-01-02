@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import AssetOrigins from './AssetOrigins'
 import AccountDetail from '../AccountDetail'
 import { AmountDetails } from '../../components/AmountDetails'
 import { balanceToday } from '../../lib/fixedExpenses'
@@ -123,6 +124,7 @@ export default function ExplainModal({ kind, isStaff, onClose, goTo }: { kind: E
           </button>)}
           {!!rounding && <p className="explain-row">فرق گرد کردن ارقام {fmtMoney(rounding)}</p>}
         </div>
+        <AssetOrigins />
         <p className="explain-note">دارایی خالص پس از کسر قرض‌ها است. قیمت اجناس گدام به نرخ خرید با مصارف رسیدن حساب می‌شود.</p>
       </>
     })()}
