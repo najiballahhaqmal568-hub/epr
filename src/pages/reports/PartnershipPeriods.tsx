@@ -57,9 +57,20 @@ function Period({ period, label, draws }: { period: Report['after']; label: stri
 
 function Body({ id }: { id: number }) {
   const day = useAccountingDay()
-  const report = useLiveQuery(() => readPartnershipPeriods(id), [id, day])
+  const [attempt, setAttempt] = useState(0)
+  const report = useLiveQuery(() => readPartnershipPeriods(id).catch((error: unknown) => ({
+    failure: error instanceof Error ? error.message : String(error)
+  })), [id, day, attempt])
   if (report === undefined) return <Skeleton label="در حال خواندن اسناد…" />
   if (!report) return <p>تاریخ شروع سهم شریک باید در دورهٔ باز حساب باشد.</p>
+  if ('failure' in report) return <div className="text-sm leading-7">
+    <p role="alert">خواندن اسناد این راپور تکمیل نشد. می‌توانید دوباره کوشش کنید یا به حساب شراکت برگردید.</p>
+    <button type="button" className="primary-button mt-3" onClick={() => setAttempt(n => n + 1)}>خواندن دوبارهٔ راپور</button>
+    <details className="mt-3">
+      <summary>معلومات برای درست‌کننده</summary>
+      <p dir="ltr" className="break-words">{report.failure}</p>
+    </details>
+  </div>
   const { entry, name, worth, owner, current, before, after, warnings, expected, difference } = report
   const previous = fmtDateShort(entry - 1)
   return <div className="text-sm tabular-nums [overflow-wrap:anywhere]">

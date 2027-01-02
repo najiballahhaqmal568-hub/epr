@@ -234,9 +234,7 @@ export async function partnerStatement(overview: PartnershipOverview, index: num
 
 // The join date is already a share boundary. Splitting there preserves the
 // whole-afghani allocations used by the partner cards, including past rates.
-export async function tradingAroundEntry(partners: Supplier[], start: number, entry: number, now: number) {
-  const until = addCalendarDays(now, 1)
-  const records = await readTradingRecords(start, until, now)
+export function tradingAroundEntry(partners: Supplier[], start: number, entry: number, until: number, records: ProfitInput) {
   const period = (from: number, to: number) => {
     const { shares, tradingProfit } = tradingShares(partners, records, from, to, start)
     const dates = [from, ...shareBoundaries(partners).filter(t => t > from && t < to)]

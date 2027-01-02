@@ -1,8 +1,12 @@
-import { db, type CashMovement } from '../db'
+import Dexie from 'dexie'
+import { db, type CashMovement, type SyncStateRow } from '../db'
 import { capitalAdditions } from './accountReview'
 import { computeCosts } from './costing'
 import { foldEffects } from './effects'
-import { consumptionExpenses } from './fixedExpenses'
+import { consumptionExpense, dailyCharges, isConsumption } from './fixedExpenses'
+import { reviewCustomerGoodsReceipt } from './customerGoodsReceiptState'
+import { reviewDirectTrade } from './directTradeState'
+import { addCalendarDays } from './format'
 import { inspectIntegrity, readIntegrityBooks } from './integrity'
 import { computeNetWorth } from './networth'
 import { isCashDraw, isExpenseDraw, tradingAroundEntry } from './partnershipProfit'
@@ -54,44 +58,90 @@ function worthBefore(books: Books, entry: number) {
   return { worth, warnings }
 }
 
-export function readPartnershipPeriods(partnerId: number) {
+async function confirmedDocuments(books: Awaited<ReturnType<typeof readIntegrityBooks>>, cashMovements: CashMovement[],
+  conflicts: SyncStateRow[], sales: Books['sales']) {
+  const readyTradeUuids = new Set<string>()
+  const readyReceiptUuids = new Set<string>()
+  const trades = new Set(sales.flatMap(s => s.directTrade ? [s.directTrade.uuid] : []))
+  const receipts = new Set(sales.flatMap(s => s.goodsReceiptChild ? [s.goodsReceiptChild.receiptUuid] : []))
+  if (trades.size) {
+    const customers = new Map(books.customers.map(c => [c.id!, c]))
+    const suppliers = new Map(books.suppliers.map(s => [s.id!, s]))
+    for (const uuid of trades) {
+      const result = await reviewDirectTrade(
+        books.sales.filter(s => s.directTrade?.uuid === uuid),
+        books.purchases.filter(p => p.directTrade?.uuid === uuid),
+        books.payments.filter(p => !p.deleted && p.directPayment?.tradeUuid === uuid),
+        conflicts.some(row => row.key.startsWith(`directConflict:${uuid}:`)), { customers, suppliers })
+      if (result.status === 'ready') readyTradeUuids.add(uuid)
+    }
+  }
+  for (const uuid of receipts) {
+    const result = reviewCustomerGoodsReceipt(uuid.toLowerCase(), { ...books, cashMovements, syncConflicts: conflicts })
+    if (result.status === 'ready') readyReceiptUuids.add(uuid)
+  }
+  return { readyTradeUuids, readyReceiptUuids }
+}
+
+// Issue every request together. The transaction ends with the last Dexie read.
+// Never do valuation, share allocation or a second round of queries inside it.
+function readSnapshot() {
   return db.transaction('r', [db.sales, db.purchases, db.payments, db.expenses, db.returns, db.adjustments,
-    db.customers, db.variants, db.products, db.suppliers, db.cashMovements, db.settings, db.syncState], async () => {
-    const now = Date.now()
-    const [year, closed, books, movements] = await Promise.all([
+    db.customers, db.variants, db.products, db.suppliers, db.cashMovements, db.settings, db.syncState], () =>
+    Dexie.Promise.all([
       db.settings.get('partnershipStart'), db.settings.get('partnershipClosedThrough'),
-      readIntegrityBooks(), db.cashMovements.filter(m => !m.deleted).toArray()
-    ])
-    const start = Math.max(Number(year?.value ?? 0), Number(closed?.value ?? 0))
-    const partners = books.suppliers.filter(s => !s.deleted && s.kind === 'partner')
-    const partner = partners.find(p => p.id === partnerId)
-    const entry = partner?.profitShareStart
-    if (!partner || !entry || !(start > 0 && start < entry && entry <= now)) return null
-    const ledger = { ...books, movements }
-    const { worth, warnings } = worthBefore(ledger, entry)
-    const { before, after } = await tradingAroundEntry(partners, start, entry, now)
-    const goods = await consumptionExpenses(start, now + 1)
-    const draws = [
-      ...movements.filter(isCashDraw).map(m => ({ date: m.date, name: m.partnerName, amount: -m.amount })),
-      ...[...books.expenses, ...goods].filter(isExpenseDraw).map(e => ({ date: e.date, name: e.partnerName, amount: e.drawAmount! }))
-    ].filter(row => row.date >= start && row.date <= now)
-    const additions = capitalAdditions(ledger, partners, entry, now)
-    const added = additions.reduce((sum, row) => sum + row.amount, 0)
-    const current = computeNetWorth(ledger, now).assets
-    const priorDraws = draws.reduce((sum, d) => d.date < entry ? sum + d.amount : sum, 0)
-    const withdrawals = draws.reduce((sum, d) => d.date >= entry ? sum + d.amount : sum, 0)
-    const expected = worth && worth.assets + added + after.profit - withdrawals
-    // Only the single mid-year partner case has an unambiguous unlisted owner.
-    // The residual is an estimate, never a new capital posting or a settlement.
-    const share = after.shares[partners.indexOf(partner)]
-    const taken = draws.reduce((sum, d) => d.name === partner.name ? sum + d.amount : sum, 0)
-    const partnerBalance = (partner.capital ?? 0) + share - taken
-    const owner = partners.length === 1 && Number.isFinite(partner.capital)
-      ? { current: current - partnerBalance, partnerBalance } : null
-    if (owner && added !== partner.capital) warnings.push('سرمایهٔ شریک با اسناد افزایش سرمایه از روز شراکت برابر نیست. تاریخ و مبلغ ورود پول را بررسی کنید.')
-    return { name: partner.name, entry, before, after, worth, current, owner, warnings, additions, added,
-      priorDraws, withdrawals, expected, difference: expected === null ? null : current - expected }
+      readIntegrityBooks(), db.cashMovements.toArray(),
+      db.syncState.where('key').startsWithAnyOf('directConflict:', 'goodsReceiptConflict:').toArray()
+    ]))
+}
+
+export async function readPartnershipPeriods(partnerId: number) {
+  const now = Date.now()
+  const [year, closed, books, cashMovements, conflicts] = await readSnapshot().catch(error => {
+    // A mobile browser may suspend an active transaction. Retry the entire
+    // read once with a fresh transaction, never combine partial results.
+    if (error?.name === 'PrematureCommitError' || error?.name === 'TransactionInactiveError') return readSnapshot()
+    throw error
   })
+  const movements = cashMovements.filter(m => !m.deleted)
+  const ledger = { ...books, movements }
+  const start = Math.max(Number(year?.value ?? 0), Number(closed?.value ?? 0))
+  const partners = books.suppliers.filter(s => !s.deleted && s.kind === 'partner')
+  const partner = partners.find(p => p.id === partnerId)
+  const entry = partner?.profitShareStart
+  if (!partner || !entry || !(start > 0 && start < entry && entry <= now)) return null
+  const { worth, warnings } = worthBefore(ledger, entry)
+  const until = addCalendarDays(now, 1)
+  const inPeriod = (row: { date: number; deleted?: boolean }) => !row.deleted && row.date >= start && row.date < until
+  const goods = books.payments.filter(p => inPeriod(p) && isConsumption(p)).map(consumptionExpense)
+  const sales = books.sales.filter(inPeriod)
+  const ready = await confirmedDocuments(books, cashMovements, conflicts, sales)
+  const { before, after } = tradingAroundEntry(partners, start, entry, until, {
+    sales, returns: books.returns.filter(inPeriod), variants: books.variants.filter(v => !v.deleted),
+    expenses: [...books.expenses.filter(e => inPeriod(e) && !e.contractTransfer), ...goods,
+      ...books.suppliers.flatMap(s => dailyCharges(s, start, until, now))],
+    ...ready
+  })
+  const draws = [
+    ...movements.filter(isCashDraw).map(m => ({ date: m.date, name: m.partnerName, amount: -m.amount })),
+    ...[...books.expenses, ...goods].filter(isExpenseDraw).map(e => ({ date: e.date, name: e.partnerName, amount: e.drawAmount! }))
+  ].filter(row => row.date >= start && row.date <= now)
+  const additions = capitalAdditions(ledger, partners, entry, now)
+  const added = additions.reduce((sum, row) => sum + row.amount, 0)
+  const current = computeNetWorth(ledger, now).assets
+  const priorDraws = draws.reduce((sum, d) => d.date < entry ? sum + d.amount : sum, 0)
+  const withdrawals = draws.reduce((sum, d) => d.date >= entry ? sum + d.amount : sum, 0)
+  const expected = worth && worth.assets + added + after.profit - withdrawals
+  // Only the single mid-year partner case has an unambiguous unlisted owner.
+  // The residual is an estimate, never a new capital posting or a settlement.
+  const share = after.shares[partners.indexOf(partner)]
+  const taken = draws.reduce((sum, d) => d.name === partner.name ? sum + d.amount : sum, 0)
+  const partnerBalance = (partner.capital ?? 0) + share - taken
+  const owner = partners.length === 1 && Number.isFinite(partner.capital)
+    ? { current: current - partnerBalance, partnerBalance } : null
+  if (owner && added !== partner.capital) warnings.push('سرمایهٔ شریک با اسناد افزایش سرمایه از روز شراکت برابر نیست. تاریخ و مبلغ ورود پول را بررسی کنید.')
+  return { name: partner.name, entry, before, after, worth, current, owner, warnings, additions, added,
+    priorDraws, withdrawals, expected, difference: expected === null ? null : current - expected }
 }
 
 export type PartnershipPeriods = NonNullable<Awaited<ReturnType<typeof readPartnershipPeriods>>>

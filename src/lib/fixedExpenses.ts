@@ -1,4 +1,4 @@
-import { db, type Expense, type FixedContract, type Supplier } from '../db'
+import { db, type Expense, type FixedContract, type Payment, type Supplier } from '../db'
 import { addCalendarDays, fmtDateShort, startOfDay } from './format'
 
 export const rentCategories = ['کرایهٔ دکان', 'کرایهٔ گدام']
@@ -84,16 +84,21 @@ export function dailyCharges(s: Supplier, from: number, until: number, now = Dat
 
 // Project the one receipt into reports. It must never be posted again as an expense.
 export async function consumptionExpenses(from: number, until: number): Promise<ReportExpense[]> {
-  const payments = await db.payments.where('date').between(from, until, true, false)
-    .filter(p => !!p.consumption && !p.deleted && p.partyType === 'customer' && p.via === 'goods' && p.cashDelta === 0).toArray()
-  return payments.map(p => {
-    const { item, type, partnerName } = p.consumption!
-    return {
-      date: p.date, type, amount: p.amount, cashPaid: 0, consumptionId: p.id,
-      categoryName: 'جنس مصرفی بابت قرض', note: [item, p.partyName, partnerName].filter(Boolean).join(' · '),
-      ...(type === 'home' ? { drawAmount: p.amount, partnerName } : {})
-    }
-  })
+  const payments = await db.payments.where('date').between(from, until, true, false).filter(isConsumption).toArray()
+  return payments.map(consumptionExpense)
+}
+
+export function isConsumption(p: Payment) {
+  return !!p.consumption && !p.deleted && p.partyType === 'customer' && p.via === 'goods' && p.cashDelta === 0
+}
+
+export function consumptionExpense(p: Payment): ReportExpense {
+  const { item, type, partnerName } = p.consumption!
+  return {
+    date: p.date, type, amount: p.amount, cashPaid: 0, consumptionId: p.id,
+    categoryName: 'جنس مصرفی بابت قرض', note: [item, p.partyName, partnerName].filter(Boolean).join(' · '),
+    ...(type === 'home' ? { drawAmount: p.amount, partnerName } : {})
+  }
 }
 
 /** Reporting only. Never pass calculated rows to sync, corrections or cash posting. */

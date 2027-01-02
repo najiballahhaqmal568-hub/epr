@@ -1,4 +1,4 @@
-import { accessFlags, db, type CashMovement, type Expense, type Payment, type Purchase, type Sale } from '../db'
+import { accessFlags, db, type CashMovement, type Customer, type Supplier, type Expense, type Payment, type Purchase, type Sale } from '../db'
 import { directBalances, directTotals } from './directTradeMath'
 import type { DirectBalances, DirectTotals } from './directTradeTypes'
 
@@ -78,20 +78,18 @@ function validateBase(sale: Sale, purchase: Purchase): { totals?: DirectTotals; 
   return { totals, issues }
 }
 
-export async function loadDirectTrade(tradeUuid: string): Promise<DirectTradeState> {
-  const [sales, purchases, allPayments, conflictRows] = await Promise.all([
-    db.sales.filter(row => row.directTrade?.uuid === tradeUuid).toArray(),
-    db.purchases.filter(row => row.directTrade?.uuid === tradeUuid).toArray(),
-    db.payments.filter(row => !row.deleted && row.directPayment?.tradeUuid === tradeUuid).toArray(),
-    db.syncState.filter(row => row.key.startsWith(`directConflict:${tradeUuid}:`)).toArray()
-  ])
+// Reports already have all rows. Reuse the same validation without opening
+// more IndexedDB requests or generating a write-preview token.
+export async function reviewDirectTrade(sales: Sale[], purchases: Purchase[], allPayments: Payment[], conflict: boolean,
+  accounts: { customers: { get(id: number): Customer | undefined | PromiseLike<Customer | undefined> }
+    suppliers: { get(id: number): Supplier | undefined | PromiseLike<Supplier | undefined> } }) {
   const sale = sales.length === 1 ? sales[0] : undefined
   const purchase = purchases.length === 1 ? purchases[0] : undefined
   const payments = allPayments.sort((a, b) => (a.uuid ?? '').localeCompare(b.uuid ?? ''))
   const issues: string[] = []
   if (sales.length !== 1 || purchases.length !== 1) issues.push('هر دو نیمهٔ معاملهٔ مستقیم هنوز همگام نشده است.')
   if (sales.length > 1 || purchases.length > 1) issues.push('برای این معامله چند سند پایه یافت شد.')
-  if (conflictRows.length) issues.push('نسخه‌های رقیب این سند دریافت شده است.')
+  if (conflict) issues.push('نسخه‌های رقیب این سند دریافت شده است.')
   let totals = ZERO_TOTALS
   let balances = ZERO_BALANCES
   if (sale && purchase) {
@@ -104,16 +102,30 @@ export async function loadDirectTrade(tradeUuid: string): Promise<DirectTradeSta
       const cancelledAt = sale.cancelledAt ?? 0
       if (sale.directTrade?.status === 'cancelled' && payments.some(payment => payment.date > cancelledAt)) issues.push('پس از لغو معامله پرداخت فعال ثبت شده است.')
     }
-    const customer = sale.customerId === undefined ? undefined : await db.customers.get(sale.customerId)
-    const supplier = await db.suppliers.get(purchase.supplierId)
+    const customer = sale.customerId === undefined ? undefined : await accounts.customers.get(sale.customerId)
+    const supplier = await accounts.suppliers.get(purchase.supplierId)
     if (!customer || customer.deleted || !supplier || supplier.deleted) issues.push('حساب مشتری یا فروشندهٔ معامله فعال نیست.')
     for (const payment of payments) if (payment.sarrafId !== undefined) {
-      const sarraf = await db.suppliers.get(payment.sarrafId)
+      const sarraf = await accounts.suppliers.get(payment.sarrafId)
       if (!sarraf || sarraf.deleted) issues.push('حساب صراف پرداخت فعال نیست.')
       if (payment.directPayment?.route === 'supplierPayment' && ((payment.sarrafAmount ?? 0) > 0 || payment.sarrafId !== undefined) &&
           (sarraf?.kind !== 'sarraf' || payment.sarrafId === purchase.supplierId)) issues.push('حساب تأمین مالی باید صراف فعال و جدا از فروشنده باشد.')
     }
   }
+  const cancelled = sale?.directTrade?.status === 'cancelled' && purchase?.directTrade?.status === 'cancelled'
+  const status: DirectTradeState['status'] = !sale || !purchase ? 'incomplete' : issues.length ? 'conflict' : cancelled ? 'cancelled' : 'ready'
+  return { sale, purchase, payments, totals, balances, status, issues }
+}
+
+export async function loadDirectTrade(tradeUuid: string): Promise<DirectTradeState> {
+  const [sales, purchases, allPayments, conflictRows] = await Promise.all([
+    db.sales.filter(row => row.directTrade?.uuid === tradeUuid).toArray(),
+    db.purchases.filter(row => row.directTrade?.uuid === tradeUuid).toArray(),
+    db.payments.filter(row => !row.deleted && row.directPayment?.tradeUuid === tradeUuid).toArray(),
+    db.syncState.filter(row => row.key.startsWith(`directConflict:${tradeUuid}:`)).toArray()
+  ])
+  const { sale, purchase, payments, totals, balances, status, issues } =
+    await reviewDirectTrade(sales, purchases, allPayments, !!conflictRows.length, db)
   const freightPayments = sale?.uuid ? await db.payments.filter(row => row.shipping?.saleUuid === sale.uuid).toArray() : []
   const freightUuids = new Set(freightPayments.map(row => row.uuid).filter((uuid): uuid is string => Boolean(uuid)))
   const [freightExpenses, freightCash] = await Promise.all([
@@ -127,8 +139,6 @@ export async function loadDirectTrade(tradeUuid: string): Promise<DirectTradeSta
   const supplierRefs = new Map<number, { uuid?: string; balance: number }>()
   for (const id of supplierIds) { const row = await db.suppliers.get(id); if (row) supplierRefs.set(id, row) }
   for (const row of [...supplierRefs.values()].sort((a,b)=>(a.uuid ?? '').localeCompare(b.uuid ?? ''))) parties.push(['supplier', row.uuid ?? null, row.balance])
-  const cancelled = sale?.directTrade?.status === 'cancelled' && purchase?.directTrade?.status === 'cancelled'
-  const status: DirectTradeState['status'] = !sale || !purchase ? 'incomplete' : issues.length ? 'conflict' : cancelled ? 'cancelled' : 'ready'
   const portableSale = sale ? { ...sale, customerId: undefined, customerUuid: customer?.uuid } : undefined
   const purchaseSupplier = purchase ? supplierRefs.get(purchase.supplierId) : undefined
   const portablePurchase = purchase ? { ...purchase, supplierId: undefined, supplierUuid: purchaseSupplier?.uuid } : undefined

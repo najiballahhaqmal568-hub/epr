@@ -5,6 +5,7 @@
  * قاعده‌های بازسازی دقیقاً همان قاعده‌هایی است که همگام‌سازی
  * (applyDocEffects در lib/sync.ts) هنگام پخش اسناد بین موبایل‌ها به کار می‌برد.
  */
+import Dexie from 'dexie'
 import { computeCosts } from './costing'
 import { foldEffects } from './effects'
 import { db, type Adjustment, type Expense, type Purchase, type Payment, type ReturnDoc, type Sale, type Variant } from '../db'
@@ -65,13 +66,13 @@ export function computeSupplierBalances(purchases: Purchase[], payments: Payment
 const near = (a: number, b: number) => Math.abs(a - b) < 0.5
 
 // The extended review also needs reversed documents to check their cash entries.
-export async function readIntegrityBooks() {
-  const [sales, purchases, payments, expenses, adjustments, returns, variants, customers, suppliers, products] = await Promise.all([
+export function readIntegrityBooks() {
+  return Dexie.Promise.all([
     db.sales.toArray(), db.purchases.toArray(), db.payments.toArray(), db.expenses.toArray(),
     db.adjustments.toArray(), db.returns.toArray(), db.variants.toArray(), db.customers.toArray(),
     db.suppliers.toArray(), db.products.toArray()
-  ])
-  return { sales, purchases, payments, expenses, adjustments, returns, variants, customers, suppliers, products }
+  ]).then(([sales, purchases, payments, expenses, adjustments, returns, variants, customers, suppliers, products]) =>
+    ({ sales, purchases, payments, expenses, adjustments, returns, variants, customers, suppliers, products }))
 }
 
 export async function runIntegrityCheck(): Promise<IntegrityReport> {

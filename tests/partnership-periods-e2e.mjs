@@ -85,8 +85,34 @@ try {
   }
   for (const modal of [sheet, dialog('دارایی ما از کجا آمده؟'), dialog('دارایی خالص تجارت')]) await button('بستن', modal).click()
   await button('شراکت').click()
+  // Simulate a phone closing the report's read transaction too early.
+  await page.evaluate(async () => {
+    const { db } = await import('/src/db.ts')
+    const originalTransaction = db.transaction.bind(db)
+    window.failReads = 1
+    window.reportReads = 0
+    db.transaction = (mode, tables, ...rest) => {
+      if (mode === 'r' && Array.isArray(tables) && tables.includes(db.syncState) &&
+          tables.includes(db.settings) && tables.includes(db.sales) && !tables.includes(db.reconciliations)) {
+        window.reportReads++
+        if (window.failReads > 0) {
+          window.failReads--
+          return Promise.reject(Object.assign(new Error('Transaction committed too early.'), { name: 'PrematureCommitError' }))
+        }
+      }
+      return originalTransaction(mode, tables, ...rest)
+    }
+  })
   await button(title).click()
   await sheet.getByText(/شروع سهم سلیم/).waitFor()
+  assert.equal(await page.evaluate(() => window.reportReads), 2)
+  await button('بستن', sheet).click()
+  await page.evaluate(() => { window.failReads = 2 })
+  await button(title).click()
+  await sheet.getByRole('alert').waitFor()
+  assert.equal(await page.locator('.error-screen').count(), 0)
+  await button('خواندن دوبارهٔ راپور', sheet).click()
+  await sheet.getByText('۱۵۱٬۷۴۰ ؋', { exact: true }).waitFor()
   assert.deepEqual(await businessSnapshot(page), original)
   await page.evaluate(async () => {
     const { db } = await import('/src/db.ts')
