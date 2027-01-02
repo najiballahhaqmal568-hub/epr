@@ -126,6 +126,19 @@ async function reviewCapital(books: Books, assets: number, now: number) {
   return { start, capital, adjustment, profit: overview.netProfit, summary, draws, drawLines, expected, difference, hints }
 }
 
+export function capitalAdditions(books: Pick<Books, 'movements' | 'payments'>, partners: Books['suppliers'], start: number, now: number) {
+  const names = new Set(partners.map(p => p.name))
+  const ids = new Set(partners.map(p => p.id))
+  // Capital already includes both new money and loans converted to equity.
+  // Use the conversion posting date, not the effective profit-sharing date.
+  return [
+    ...books.movements.filter(m => !m.deleted && m.type === 'capitalIn' && m.partnerName && names.has(m.partnerName))
+      .map(m => ({ label: m.partnerName!, date: m.date, amount: m.amount, note: 'سرمایهٔ نقدی' })),
+    ...books.payments.filter(p => !p.deleted && p.capitalConversion && p.partyType === 'supplier' && ids.has(p.partyId))
+      .map(p => ({ label: p.partyName, date: p.date, amount: p.amount, note: 'تبدیل قرض به سرمایه' }))
+  ].filter(row => row.date >= start && row.date <= now).sort((a, b) => b.date - a.date)
+}
+
 const reviewTables = [db.sales, db.purchases, db.payments, db.expenses, db.returns,
   db.variants, db.customers, db.suppliers, db.products, db.cashMovements, db.reconciliations,
   db.adjustments, db.settings, db.syncState]
@@ -142,20 +155,11 @@ export function readAssetOrigins() {
 
     const partners = books.suppliers.filter(p => !p.deleted && p.kind === 'partner')
     const registered = partners.map(p => ({ label: p.name, amount: p.capital! }))
-    const names = new Set(partners.map(p => p.name))
-    const ids = new Set(partners.map(p => p.id))
-    // Capital already includes both new money and loans converted to equity.
-    // Use the conversion posting date, not the effective profit-sharing date.
-    const additions = [
-      ...books.movements.filter(m => m.type === 'capitalIn' && m.partnerName && names.has(m.partnerName))
-        .map(m => ({ label: m.partnerName!, date: m.date, amount: m.amount, note: 'سرمایهٔ نقدی' })),
-      ...books.payments.filter(p => !p.deleted && p.capitalConversion && p.partyType === 'supplier' && ids.has(p.partyId))
-        .map(p => ({ label: p.partyName, date: p.date, amount: p.amount, note: 'تبدیل قرض به سرمایه' }))
-    ].filter(row => row.date >= review.start && row.date <= now).sort((a, b) => b.date - a.date)
+    const additions = capitalAdditions(books, partners, review.start, now)
     const added = additions.reduce((sum, row) => sum + row.amount, 0)
     // The app stores current capital, not an immutable opening snapshot.
     const opening = added <= review.capital ? review.capital - added : null
-    return { assets, period: { ...review, registered, additions, added, opening } }
+    return { assets, period: { ...review, registered, additions, added, opening, partners } }
   })
 }
 

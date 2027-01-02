@@ -231,3 +231,28 @@ export async function partnerStatement(overview: PartnershipOverview, index: num
   return { name: partner.name, capital: partner.capital ?? 0, from, lastDay, share, withdrawn, personal,
     balance: share - withdrawn - personal, draws, months, rates }
 }
+
+// The join date is already a share boundary. Splitting there preserves the
+// whole-afghani allocations used by the partner cards, including past rates.
+export async function tradingAroundEntry(partners: Supplier[], start: number, entry: number, now: number) {
+  const until = addCalendarDays(now, 1)
+  const records = await readTradingRecords(start, until, now)
+  const period = (from: number, to: number) => {
+    const { shares, tradingProfit } = tradingShares(partners, records, from, to, start)
+    const dates = [from, ...shareBoundaries(partners).filter(t => t > from && t < to)]
+    const rates = dates.map(t => {
+      const weights = weightsAt(partners, t, start)
+      return [...weights, Math.max(0, 100 - weights.reduce((a, b) => a + b, 0))]
+    })
+    const owner = tradingProfit - shares.reduce((sum, n) => sum + n, 0)
+    const rows = [...shares, owner].flatMap((amount, i) => {
+      const rate = rates[0][i]
+      const varies = rates.some(r => r[i] !== rate)
+      return varies || rate || amount ? [{
+        name: partners[i]?.name ?? 'مالک', amount, rate: varies ? null : rate
+      }] : []
+    })
+    return { from, to, rows, shares, profit: tradingProfit, summary: profitForPeriod(records, from, to) }
+  }
+  return { before: period(start, entry), after: period(entry, until) }
+}

@@ -1,3 +1,4 @@
+import PartnershipPeriods from './PartnershipPeriods'
 import { consumptionExpenses } from '../../lib/fixedExpenses'
 import { useAccountingDay } from '../../lib/useAccountingDay'
 import { useState } from 'react'
@@ -124,6 +125,7 @@ export function PartnersCard() {
     <Card>
       {ready && partners.length > 0 && overview && <PartnershipSummary
         overview={overview} capital={capSum} draws={wSum} unnamed={untaggedDraw} />}
+      {ready && overview && <PartnershipPeriods partners={overview.partners} start={overview.yearStart} />}
       {(!ready || (partners.length > 0 && !overview)) && <p role="status">در حال خواندن حساب شراکت…</p>}
       {partners?.length === 0 && (
         <div className="mb-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">

@@ -1,3 +1,4 @@
+import PartnershipPeriods from '../reports/PartnershipPeriods'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AmountLink, profitLines, type AmountLine } from '../../components/AmountDetails'
@@ -73,6 +74,7 @@ function OriginsBody() {
       <p className="font-bold">دارایی فعلی {fmtMoney(Math.abs(difference))} {difference > 0 ? 'بیشتر' : 'کمتر'} از حساب سرمایه است.</p>
       {hints.map(hint => <p key={hint} className="mt-1">{hint}</p>)}
     </div> : <p role="status" className="mt-3 font-bold text-[var(--success)]">دارایی فعلی با حساب سرمایه برابر است.</p>}
+    <PartnershipPeriods partners={period.partners} start={start} />
     {opening === null ? <div className={warning}>
       سرمایهٔ اضافه‌شده از سرمایهٔ ثبت‌شده بیشتر است. سرمایهٔ اول دوره معلوم نیست. اسناد و تاریخ شروع را بررسی کنید.
       <dl><Row label="سرمایهٔ اضافه‌شده" amount={added} lines={additions} /></dl>

@@ -58,7 +58,7 @@ export interface NetWorthInput {
 const live = <T extends { deleted?: boolean }>(rows: T[]) => rows.filter((r) => !r.deleted)
 
 /** حساب خالص از روی داده‌های داده‌شده — بدون دیتابیس، پس قابل آزمایش است */
-export function computeNetWorth(input: NetWorthInput): NetWorth {
+export function computeNetWorth(input: NetWorthInput, asOf = Date.now()): NetWorth {
   const variants = live(input.variants)
   const movements = live(input.movements)
   const customers = live(input.customers)
@@ -76,9 +76,9 @@ export function computeNetWorth(input: NetWorthInput): NetWorth {
   const cash = movements.reduce((s, m) => s + m.amount, 0)
   const receivables = customers.reduce((s, c) => s + Math.max(0, c.balance), 0)
   const customerCredits = customers.reduce((s, c) => s + Math.max(0, -c.balance), 0)
-  const supplierCredits = owed.reduce((s, x) => s + Math.max(0, -balanceToday(x)), 0)
-  const payables = owed.filter((x) => x.kind !== 'lender').reduce((s, x) => s + Math.max(0, balanceToday(x)), 0)
-  const loans = owed.filter((x) => x.kind === 'lender').reduce((s, x) => s + Math.max(0, balanceToday(x)), 0)
+  const supplierCredits = owed.reduce((s, x) => s + Math.max(0, -balanceToday(x, asOf)), 0)
+  const payables = owed.filter((x) => x.kind !== 'lender').reduce((s, x) => s + Math.max(0, balanceToday(x, asOf)), 0)
+  const loans = owed.filter((x) => x.kind === 'lender').reduce((s, x) => s + Math.max(0, balanceToday(x, asOf)), 0)
   const unpaidLanding = purchases.reduce((s, p) => s + landingUnpaidOf(p), 0)
 
   const assets = afn(
