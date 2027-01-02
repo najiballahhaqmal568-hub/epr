@@ -9,7 +9,7 @@ import { reviewDirectTrade } from './directTradeState'
 import { addCalendarDays } from './format'
 import { inspectIntegrity, readIntegrityBooks } from './integrity'
 import { computeNetWorth } from './networth'
-import { isCashDraw, isExpenseDraw, tradingAroundEntry } from './partnershipProfit'
+import { isCashDraw, isExpenseDraw, ownerAccount, singlePartnerSplit, tradingAroundEntry } from './partnershipProfit'
 
 type Books = Awaited<ReturnType<typeof readIntegrityBooks>> & { movements: CashMovement[] }
 
@@ -128,17 +128,16 @@ export async function readPartnershipPeriods(partnerId: number) {
   ].filter(row => row.date >= start && row.date <= now)
   const additions = capitalAdditions(ledger, partners, entry, now)
   const added = additions.reduce((sum, row) => sum + row.amount, 0)
-  const current = computeNetWorth(ledger, now).assets
+  const today = computeNetWorth(ledger, now)
+  const current = today.assets
   const priorDraws = draws.reduce((sum, d) => d.date < entry ? sum + d.amount : sum, 0)
   const withdrawals = draws.reduce((sum, d) => d.date >= entry ? sum + d.amount : sum, 0)
   const expected = worth && worth.assets + added + after.profit - withdrawals
   // Only the single mid-year partner case has an unambiguous unlisted owner.
   // The residual is an estimate, never a new capital posting or a settlement.
-  const share = after.shares[partners.indexOf(partner)]
+  const split = singlePartnerSplit(partners, entry, until, after.profit, after.shares[0])
   const taken = draws.reduce((sum, d) => d.name === partner.name ? sum + d.amount : sum, 0)
-  const partnerBalance = (partner.capital ?? 0) + share - taken
-  const owner = partners.length === 1 && Number.isFinite(partner.capital)
-    ? { current: current - partnerBalance, partnerBalance } : null
+  const owner = split && ownerAccount(split, today, taken)
   if (owner && added !== partner.capital) warnings.push('سرمایهٔ شریک با اسناد افزایش سرمایه از روز شراکت برابر نیست. تاریخ و مبلغ ورود پول را بررسی کنید.')
   return { name: partner.name, entry, before, after, worth, current, owner, warnings, additions, added,
     priorDraws, withdrawals, expected, difference: expected === null ? null : current - expected }

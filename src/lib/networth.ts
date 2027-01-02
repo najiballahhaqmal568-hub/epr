@@ -47,6 +47,10 @@ export interface NetWorth {
   assets: number
 }
 
+export function totalDebt(worth: NetWorth): number {
+  return worth.payables + worth.loans + worth.unpaidLanding + worth.customerCredits
+}
+
 export interface NetWorthInput {
   variants: Variant[]
   movements: CashMovement[]

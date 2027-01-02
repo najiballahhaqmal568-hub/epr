@@ -4,7 +4,7 @@ import AccountDetail from '../AccountDetail'
 import { AmountDetails } from '../../components/AmountDetails'
 import { balanceToday } from '../../lib/fixedExpenses'
 import { boxOf } from '../../lib/financialPosting'
-import { computeNetWorth } from '../../lib/networth'
+import { computeNetWorth, totalDebt } from '../../lib/networth'
 import { landedUnitCost } from '../../lib/costing'
 import { MOVE_LABELS } from '../expenses/labels'
 import { useAccountingDay } from '../../lib/useAccountingDay'
@@ -106,7 +106,7 @@ export default function ExplainModal({ kind, isStaff, onClose, goTo }: { kind: E
     {!data && <Skeleton rows={4} />}
     {data && !isStaff && kind === 'assets' && (() => {
       const w = computeNetWorth(data)
-      const debt = w.payables + w.loans + w.unpaidLanding + w.customerCredits
+      const debt = totalDebt(w)
       const rows = [
         ['cash', 'موجودی صندوق', w.cash],
         ['stock', 'ارزش اجناس گدام', w.stock],

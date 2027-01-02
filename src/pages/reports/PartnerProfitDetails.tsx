@@ -2,7 +2,7 @@ import { useState } from 'react'
 import PartnerStatement from './PartnerStatement'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { fmtClock, fmtDate, fmtDateShort, fmtMoney, fmtShare } from '../../lib/format'
-import { partnerPeriodDetails, type PartnershipOverview as Overview } from '../../lib/partnershipProfit'
+import { type ownerAccount, partnerPeriodDetails, type PartnershipOverview as Overview } from '../../lib/partnershipProfit'
 
 type TradingSummary = Overview['rows'][number]
 
@@ -17,9 +17,57 @@ function Amount({ label, value, strong = false, signed = false }: {
   </div>
 }
 
-export function PartnershipSummary({ overview, capital, draws, unnamed }: {
-  overview: Overview; capital: number; draws: number; unnamed: number
+export function OwnerSummary({ account }: { account: ReturnType<typeof ownerAccount> }) {
+  const { name, start, profit, rate, partnerShare, ownerShare, gross, debt, partnerBalance, current, capital, taken } = account
+  return <section aria-label="خلاصهٔ شراکت" className="text-sm tabular-nums [overflow-wrap:anywhere]">
+    <div className="partner-summary rounded-[20px] p-4">
+      <h2 className="mb-2 text-lg font-extrabold">حساب امروز ما</h2>
+      <dl>
+        <Amount label="کل دارایی تجارت" value={gross} />
+        <Amount label="قرض بالای ما" value={-debt || 0} />
+        <Amount label={partnerBalance < 0 ? 'طلب ما از شریک' : 'سهم شریک'} value={-partnerBalance || 0} />
+        <Amount label={current < 0 ? 'کسری حساب ما' : 'باقی برای ما'} value={current} strong signed />
+      </dl>
+      <p className="mt-1 text-xs leading-5">برآورد از روی اسناد فعلی، شامل دارایی قبلی ما.</p>
+    </div>
+    <details className="mt-2">
+      <summary className="cursor-pointer py-2 font-bold text-[var(--action)]">این حساب چطور شد؟</summary>
+      <p className="leading-6">کل دارایی شامل پول صندوق، جنس گدام و در راه، طلب و پیش‌پرداخت ما پیش از کسر قرض است.</p>
+      <h3 className="mt-3 font-bold">تقسیم مفاد و نقص از {fmtDateShort(start)}</h3>
+      <p className="text-xs leading-5">کرایه و مصارف دکان قبلاً کم شده‌اند. {rate === null && 'هر دوره با فیصدی همان دوره حساب شده است.'}</p>
+      <dl>
+        <Amount label={profit < 0 ? 'نقص خالص دکان' : 'مفاد خالص دکان'} value={profit} />
+        <Amount label={'سهم ' + name + (rate === null ? '' : ' · ' + fmtShare(rate))} value={partnerShare} />
+        <Amount label={'سهم ما' + (rate === null ? '' : ' · ' + fmtShare(100 - rate))} value={ownerShare} strong signed />
+      </dl>
+      <h3 className="mt-3 font-bold">حساب {name}</h3>
+      <dl>
+        <Amount label="سرمایهٔ شریک" value={capital} />
+        <Amount label={partnerShare < 0 ? 'سهم نقص' : 'سهم مفاد'} value={partnerShare} />
+        <Amount label="برداشت و مصارف شخصی شریک" value={-taken || 0} />
+        <Amount label="حساب شریک" value={partnerBalance} strong />
+      </dl>
+      <p className="text-xs leading-5">فیصدی تنها بالای مفاد و نقص تطبیق می‌شود. سرمایهٔ قبلی ما جدا ثبت نشده است.</p>
+    </details>
+  </section>
+}
+
+export function PartnershipSummary({ overview, capital, draws, unnamed, owner }: {
+  overview: Overview; capital: number; draws: number; unnamed: number; owner: ReturnType<typeof ownerAccount> | null
 }) {
+  if (owner && overview.from !== undefined && overview.netProfit !== undefined) return <>
+    <OwnerSummary account={owner} />
+    <details className="mt-2 text-sm">
+      <summary className="cursor-pointer py-2 font-bold">حساب تمام دوره از {fmtDateShort(overview.from)}</summary>
+      <dl>
+        {overview.from < owner.start && <Amount label="مفاد یا نقص پیش از شراکت" value={overview.netProfit - owner.profit} />}
+        <Amount label="مفاد یا نقص از شروع شراکت" value={owner.profit} />
+        <Amount label="نتیجهٔ تمام دورهٔ دکان" value={overview.netProfit} strong />
+        <Amount label="برداشت و مصارف شخصی ما" value={unnamed} />
+        <Amount label="مجموع برداشت‌های هر دو طرف" value={draws} />
+      </dl>
+    </details>
+  </>
   return <section aria-label="خلاصهٔ شراکت" className="partner-summary mb-4 rounded-[20px] p-4">
     <h2 className="text-lg font-extrabold">خلاصهٔ شراکت</h2>
     {overview.from && <p className="mb-2 text-sm text-[#d9efdf]">از {fmtDateShort(overview.from)} تا امروز</p>}
@@ -31,7 +79,7 @@ export function PartnershipSummary({ overview, capital, draws, unnamed }: {
     </dl>
     {overview.from === undefined && <p className="text-sm">برای حساب مفاد، تاریخ شروع سال شراکت را تعیین کنید.</p>}
     {unnamed !== 0 && <p className="mt-1 text-xs">از این جمله {fmtMoney(unnamed)} برداشت بی‌نام مالک است.</p>}
-    {overview.remaining !== 0 && <p className="mt-1 text-xs">باقی سهم مالک {fmtMoney(overview.remaining)}</p>}
+    {overview.remaining !== 0 && <p className="mt-1 text-xs">سهم مالک از مفاد یا نقص تمام دوره پیش از برداشت {fmtMoney(overview.remaining)}</p>}
   </section>
 }
 

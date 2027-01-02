@@ -46,6 +46,7 @@ function OriginsBody() {
 
   const { start, opening, registered, capital, added, additions, adjustment, profit, summary,
     draws, drawLines, expected, difference, hints } = period
+  const onlyPartner = period.partners.length === 1 && !!period.partners[0].profitShareStart
   const earnings = summary && profitLines(summary, true)
   const rounding = profit - (summary?.netProfit ?? profit)
   if (rounding) earnings?.push({ label: 'فرق گرد کردن ارقام دوره‌ها', amount: rounding })
@@ -54,9 +55,12 @@ function OriginsBody() {
     <section className="surface overflow-hidden" aria-label="حساب دارایی">
       {current}
       <p className="px-3 pt-3 text-xs text-[var(--text-secondary)]">از {fmtDateShort(start)} تا امروز</p>
+      {onlyPartner && <p className="px-3 pt-2 text-sm leading-6">
+        این‌جا فقط سرمایهٔ {period.partners[0].name} ثبت است. سرمایهٔ قبلی شما جدا ثبت نشده است.
+      </p>}
       <dl className="divide-y divide-[var(--border-subtle)]">
         {opening === null ? <Row label="سرمایهٔ ثبت‌شده" amount={capital} lines={registered} /> : <>
-          <Row label="سرمایهٔ اول دوره" amount={opening} lines={[
+          <Row label={onlyPartner ? 'سرمایهٔ اول دورهٔ شریک' : 'سرمایهٔ اول دوره'} amount={opening} lines={[
             ...registered.map(row => ({ ...row, note: 'سرمایهٔ ثبت‌شده' })),
             ...additions.map(row => ({ ...row, amount: -row.amount }))
           ]} />
@@ -67,11 +71,12 @@ function OriginsBody() {
         <Row label="برداشت و مصارف شخصی" amount={-draws} lines={drawLines} />
       </dl>
       <dl className="bg-[var(--surface-grouped)] font-bold">
-        <Row label="دارایی مورد انتظار" amount={expected} />
+        <Row label={onlyPartner ? 'حساب با سرمایهٔ ثبت‌شده' : 'دارایی مورد انتظار'} amount={expected} />
       </dl>
     </section>
     {difference ? <div className={warning} role="status">
       <p className="font-bold">دارایی فعلی {fmtMoney(Math.abs(difference))} {difference > 0 ? 'بیشتر' : 'کمتر'} از حساب سرمایه است.</p>
+      {onlyPartner && <p>از روی این تفاوت به تنهایی نمی‌توان سرمایهٔ قبلی شما را تعیین کرد.</p>}
       {hints.map(hint => <p key={hint} className="mt-1">{hint}</p>)}
     </div> : <p role="status" className="mt-3 font-bold text-[var(--success)]">دارایی فعلی با حساب سرمایه برابر است.</p>}
     <PartnershipPeriods partners={period.partners} start={start} />

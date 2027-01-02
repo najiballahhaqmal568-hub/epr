@@ -1,3 +1,4 @@
+import { OwnerSummary } from './PartnerProfitDetails'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AmountLink, profitLines, type AmountLine } from '../../components/AmountDetails'
@@ -73,9 +74,14 @@ function Body({ id }: { id: number }) {
   </div>
   const { entry, name, worth, owner, current, before, after, warnings, expected, difference } = report
   const previous = fmtDateShort(entry - 1)
+  const periods = <>
+    <Period label="پیش از ورود شریک" period={before} draws={report.priorDraws} />
+    <Period label="از روز شراکت" period={after} draws={report.withdrawals} />
+  </>
   return <div className="text-sm tabular-nums [overflow-wrap:anywhere]">
     <p className="mb-2 text-center">شروع سهم {name} · {fmtDateShort(entry)}</p>
-    <section className="rounded-2xl bg-[var(--action-tint)] p-3" aria-label="دارایی پیش از شراکت">
+    {owner && <OwnerSummary account={owner} />}
+    <section className="mt-3 rounded-2xl bg-[var(--action-tint)] p-3" aria-label="دارایی پیش از شراکت">
       <div className="text-center">
         <h3>دارایی خالص تا ختم {previous}</h3>
         <strong className="text-xl text-[var(--action)]">{worth ? fmtMoney(worth.assets) : 'اسناد کافی نیست'}</strong>
@@ -93,32 +99,27 @@ function Body({ id }: { id: number }) {
         </dl>
       </details>}
     </section>
-    {owner && <section className="surface mt-3 p-3" aria-label="حساب فعلی مالک">
-      <h3 className="font-bold">حساب فعلی مالک</h3>
-      <dl>
-        <Row label="دارایی خالص امروز" amount={current} />
-        <Row label={'کسر حساب ' + name} amount={-owner.partnerBalance} />
-        <Row label="باقی برای مالک" amount={owner.current} />
-      </dl>
-      <p className="text-xs text-[var(--text-secondary)]">حساب شریک شامل سرمایه و سهم مفاد یا نقص او پس از کسر برداشت‌هایش است.</p>
-    </section>}
-    <Period label="پیش از ورود شریک" period={before} draws={report.priorDraws} />
-    <Period label="از روز شراکت" period={after} draws={report.withdrawals} />
+    {owner ? <details className="mt-2">
+      <summary className="cursor-pointer py-3 font-bold text-[var(--action)]">جزئیات مفاد و برداشت‌های هر دو دوره</summary>
+      {periods}
+    </details> : periods}
     {worth && expected !== null && difference !== null && <section className="surface mt-3 p-3" aria-label="مقایسه با امروز">
-      <h3 className="font-bold">مقایسه با امروز</h3>
-      <dl>
-        <Row label="دارایی پیش از شراکت" amount={worth.assets} />
-        <Row label="سرمایهٔ اضافه‌شده" amount={report.added} lines={report.additions} />
-        <Row label={after.profit < 0 ? 'نقص دورهٔ دوم' : 'مفاد دورهٔ دوم'} amount={after.profit} />
-        <Row label="برداشت و مصارف شخصی" amount={-report.withdrawals} />
-        <Row label="دارایی مورد انتظار" amount={expected} />
-        <Row label="دارایی خالص امروز" amount={current} />
-      </dl>
+      <details open={!owner}>
+        <summary className="cursor-pointer py-2 font-bold">مقایسهٔ دارایی قبلی با امروز</summary>
+        <dl>
+          <Row label="دارایی پیش از شراکت" amount={worth.assets} />
+          <Row label="سرمایهٔ اضافه‌شده" amount={report.added} lines={report.additions} />
+          <Row label={after.profit < 0 ? 'نقص دورهٔ دوم' : 'مفاد دورهٔ دوم'} amount={after.profit} />
+          <Row label="برداشت و مصارف شخصی" amount={-report.withdrawals} />
+          <Row label="دارایی مورد انتظار" amount={expected} />
+          <Row label="دارایی خالص امروز" amount={current} />
+        </dl>
+      </details>
       <p role="status" className="mt-1 font-bold">{difference ? 'دارایی امروز ' + fmtMoney(Math.abs(difference)) +
-        (difference < 0 ? ' کمتر' : ' بیشتر') + ' از رقم مورد انتظار است.' : 'دو رقم برابر است.'}</p>
+        (difference < 0 ? ' کمتر' : ' بیشتر') + ' از رقم مورد انتظار است.' : 'دارایی امروز با حساب دورهٔ شراکت برابر است.'}</p>
     </section>}
     {!!(warnings.length || difference) && <div className="mt-3 space-y-1 rounded-xl bg-amber-50 p-3 leading-6 text-amber-900">
-      {!!difference && <p>تغییر موجودی، شمارش صندوق و پرداخت‌های قبلی را بررسی کنید. تفاوت به سهم کسی اضافه نشده است.</p>}
+      {!!difference && <p>تغییر موجودی، شمارش صندوق و پرداخت‌های قبلی را بررسی کنید. این تفاوت در تقسیم مفاد حساب نشده است.</p>}
       {warnings.map(message => <p key={message}>{message}</p>)}
     </div>}
     <p className="explain-note">این راپور فقط برای مقایسه است. اصلاح اسناد قبلی و ثبت دیرهنگام جنس یا قرض می‌تواند روی برآورد اثر بگذارد. هیچ مبلغی ثبت نمی‌شود.</p>

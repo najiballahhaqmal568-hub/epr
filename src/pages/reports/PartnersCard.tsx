@@ -12,7 +12,7 @@ import PartnerCapitalModal from '../../components/PartnerCapitalModal'
 import { netWorth } from '../../lib/networth'
 import { contractCapitalAdjustment, addPartner, setPartnerCapital, setYearStart, settleYear, type SettleChoice } from '../../lib/partnership'
 import { parseNum } from '../../lib/format'
-import { isCashDraw, isExpenseDraw, partnershipOverview, partnershipProfitShares } from '../../lib/partnershipProfit'
+import { isCashDraw, isExpenseDraw, ownerAccount, partnershipOverview, partnershipProfitShares } from '../../lib/partnershipProfit'
 import Row from './Row'
 import { PartnerBalance, PartnershipSummary, PartnerProfitDetails } from './PartnerProfitDetails'
 import PartnerShareModal from './PartnerShareModal'
@@ -124,7 +124,8 @@ export function PartnersCard() {
   return (
     <Card>
       {ready && partners.length > 0 && overview && <PartnershipSummary
-        overview={overview} capital={capSum} draws={wSum} unnamed={untaggedDraw} />}
+        overview={overview} capital={capSum} draws={wSum} unnamed={untaggedDraw}
+        owner={overview.ownerSplit && ownerAccount(overview.ownerSplit, nw, wSince(overview.ownerSplit.name))} />}
       {ready && overview && <PartnershipPeriods partners={overview.partners} start={overview.yearStart} />}
       {(!ready || (partners.length > 0 && !overview)) && <p role="status">در حال خواندن حساب شراکت…</p>}
       {partners?.length === 0 && (
@@ -396,6 +397,7 @@ function SettleModal({
   sharePeriodStart: number
   onClose: () => void
 }) {
+  const ownerUnregistered = partners.length === 1 && !!partners[0].profitShareStart
   const [choices, setChoices] = useState<Record<number, SettleChoice>>({})
   const [payCash, setPayCash] = useState(true)
   const [done, setDone] = useState(false)
@@ -441,11 +443,13 @@ function SettleModal({
         <Row label="قرض ما با مصارف پرداخت‌نشده" value={fmtMoney(payables)} red />
         {customerCredits > 0 && <Row label="پیش‌پرداخت مشتریان (قرض ما)" value={fmtMoney(customerCredits)} red />}
         <Row label="برداشت‌ها و مصارف خانه/شخصی در سال" value={fmtMoney(wSum)} />
-        <Row label="مجموع سرمایه‌ها" value={fmtMoney(partners.reduce((s, p) => s + (p.capital ?? 0), 0))} red />
+        <Row label={ownerUnregistered ? 'سرمایهٔ ثبت‌شدهٔ شریک' : 'مجموع سرمایه‌ها'} value={fmtMoney(partners.reduce((s, p) => s + (p.capital ?? 0), 0))} red />
         {openingAdjustment !== 0 && <Row label="تعدیل سرمایه بابت پرداخت‌های پیش از اپ" value={fmtMoney(openingAdjustment)} red />}
-        <Row label="فایده/نقص خالص سال" value={fmtMoney(yearProfit)} bold teal={yearProfit >= 0} red={yearProfit < 0} />
+        <Row label={ownerUnregistered ? 'باقی حساب پس از کسر سرمایهٔ ثبت‌شده' : 'فایده/نقص خالص سال'} value={fmtMoney(yearProfit)} bold teal={yearProfit >= 0} red={yearProfit < 0} />
       </div>
-      {partners.some(p => p.profitShareStart !== undefined) && (
+      {ownerUnregistered ? <p className="mb-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+        سرمایهٔ قبلی شما جدا ثبت نشده است. باقی حساب می‌تواند شامل آن هم باشد. پیش از بستن سال، دارایی اول دوره را بررسی کنید.
+      </p> : partners.some(p => p.profitShareStart !== undefined) && (
         <p className="mb-2 text-xs text-slate-600">سهم تاریخ‌دار از مفاد و مصارف ثبت‌شدهٔ دورهٔ خودش محاسبه می‌شود. باقی‌مانده طبق نسبت سهم‌های قبلی تقسیم می‌شود.</p>
       )}
       {partners.some(p => p.shareHistory?.length) && (

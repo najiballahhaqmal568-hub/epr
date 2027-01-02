@@ -4,7 +4,8 @@ import { loadCustomerGoodsReceipt } from './customerGoodsReceiptState'
 import { loadDirectTrade } from './directTradeState'
 import { addCalendarDays, startOfDay, startOfMonth } from './format'
 import { shareAt, shareBoundaries } from './shareSchedule'
-import { allocate, afn } from './ops'
+import { allocate, afn, hasUnlistedOwnerShare } from './ops'
+import { totalDebt, type NetWorth } from './networth'
 import { profitSummary, type ProfitInput } from './profit'
 
 async function readTradingRecords(from: number, until: number, now = Date.now()) {
@@ -86,7 +87,32 @@ export async function partnershipOverview(partners: Supplier[], now = Date.now()
       rentShare: shares?.rentShares[index] ?? 0, otherExpenseShare: shares?.otherExpenseShares[index] ?? 0 }
   })
   const remaining = shares ? shares.tradingProfit - shares.shares.reduce((a, b) => a + b, 0) : 0
-  return { rows, partners, yearStart, from: records ? from : undefined, netProfit: shares?.tradingProfit, remaining }
+  const ownerSplit = shares && rows[0]?.start
+    ? singlePartnerSplit(partners, rows[0].start, until, shares.tradingProfit - shares.beforeEntry, shares.shares[0])
+    : null
+  return { rows, partners, yearStart, from: records ? from : undefined, netProfit: shares?.tradingProfit, remaining, ownerSplit }
+}
+
+// Both screens use the same dated, rounded allocations. The owner's old
+// business result belongs outside the split, even when it was a loss.
+export function singlePartnerSplit(partners: Supplier[], start: number, until: number, profit: number, share: number) {
+  if (partners.length !== 1 || !partners[0].profitShareStart || !hasUnlistedOwnerShare(partners, until - 1)) return null
+  const partner = partners[0]
+  if (!Number.isFinite(partner.capital) || !Number.isFinite(partner.share)) return null
+  const rate = shareAt(partner, start)
+  const changed = shareBoundaries(partners).some(t => t > start && t < until && shareAt(partner, t) !== rate)
+  return { name: partner.name, start, profit, rate: changed ? null : rate, capital: partner.capital!,
+    partnerShare: share, ownerShare: profit - share }
+}
+
+export function ownerAccount(split: NonNullable<ReturnType<typeof singlePartnerSplit>>, worth: NetWorth, taken: number) {
+  // Both parties' drawings already reduced assets. Only the partner's
+  // withdrawals reduce the partner's claim on what is left today.
+  const partnerBalance = split.capital + split.partnerShare - taken
+  // Net worth already deducts debt. Add it back only for the gross display,
+  // keeping the same whole-afghani rounding as the home page.
+  const debt = totalDebt(worth)
+  return { ...split, taken, gross: worth.assets + debt, debt, partnerBalance, current: worth.assets - partnerBalance }
 }
 
 /** The two schedules must use exactly the same documents, costs and rounding. */
@@ -148,12 +174,15 @@ function tradingShares(partners: Supplier[], records: ProfitInput, from: number,
   const shares = partners.map(() => 0)
   const rentShares = partners.map(() => 0)
   const otherExpenseShares = partners.map(() => 0)
+  const entry = partners.length === 1 ? partners[0].profitShareStart : undefined
+  let beforeEntry = 0
   let tradingProfit = 0
   for (let i = 0; i < boundaries.length - 1; i++) {
     const start = boundaries[i]
     const end = boundaries[i + 1]
     const { netProfit, businessExpenses } = profitForPeriod(records, start, end)
     const net = afn(netProfit)
+    if (entry && start < entry) beforeEntry += net
     tradingProfit += net
     const weights = weightsAt(partners, start, legacyStart)
     // Informational only. The net above already includes all business expenses.
@@ -168,7 +197,7 @@ function tradingShares(partners: Supplier[], records: ProfitInput, from: number,
       otherExpenseShares[index] += otherParts[index]
     })
   }
-  return { shares, rentShares, otherExpenseShares, tradingProfit, legacyWeights: legacyAt(partners, until - 1) }
+  return { shares, rentShares, otherExpenseShares, tradingProfit, beforeEntry, legacyWeights: legacyAt(partners, until - 1) }
 }
 
 function split(profit: number, weights: number[]): number[] {

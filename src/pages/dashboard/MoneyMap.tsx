@@ -2,7 +2,7 @@ import { Icon } from '../../components/Icon'
 import { RollingNumber } from '../../components/RollingNumber'
 import { Skeleton } from '../../components/ui'
 import { fmtMoney, fmtNum } from '../../lib/format'
-import type { NetWorth } from '../../lib/networth'
+import { totalDebt, type NetWorth } from '../../lib/networth'
 import type { ExplainKind } from './ExplainModal'
 
 export default function MoneyMap({ worth, isStaff, onOpen }: {
@@ -13,7 +13,7 @@ export default function MoneyMap({ worth, isStaff, onOpen }: {
   const rows = worth && [
     ['cash', 'موجودی صندوق', worth.cash, 'wallet', 'bg-teal-50 text-teal-700'],
     ['receivables', !isStaff && worth.supplierCredits ? 'طلب و پیش‌پرداخت ما' : 'طلب از مشتریان', worth.receivables + (isStaff ? 0 : worth.supplierCredits), 'accounts', 'bg-blue-50 text-blue-700'],
-    ['payables', 'قرض ما به دیگران', worth.payables + worth.loans + worth.unpaidLanding + worth.customerCredits, 'coins', 'bg-orange-50 text-orange-800'],
+    ['payables', 'قرض ما به دیگران', totalDebt(worth), 'coins', 'bg-orange-50 text-orange-800'],
     isStaff ? ['stock', 'موجودی گدام', worth.pairs, 'stock', 'bg-lime-100 text-lime-900'] as const
       : ['assets', 'دارایی خالص تجارت', worth.assets, 'chart', 'bg-lime-100 text-lime-900'] as const
   ] as const
